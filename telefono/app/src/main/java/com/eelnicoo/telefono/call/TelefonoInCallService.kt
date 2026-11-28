@@ -1,0 +1,142 @@
+package com.eelnicoo.telefono.call
+
+import android.content.Intent
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.VibratorManager
+import android.telecom.Call
+import android.telecom.CallAudioState
+import android.telecom.InCallService
+import android.util.Log
+import com.eelnicoo.telefono.ai.AiManager
+import com.eelnicoo.telefono.data.Phonebook
+import com.eelnicoo.telefono.data.Prefs
+import com.eelnicoo.telefono.ring.Ringer
+
+/**
+ * El corazón de la app como teléfono predeterminado: Android le pasa aquí
+ * cada llamada. Declara IN_CALL_SERVICE_RINGING, así que el timbre (tono +
+ * vibración tipo iPhone) lo pone la app y no el sistema.
+ */
+class TelefonoInCallService : InCallService() {
+
+    private lateinit var ringer: Ringer
+    private val names = HashMap<Call, String?>()
+    private val callbacks = HashMap<Call, Call.Callback>()
+    private val answered = HashSet<Call>()
+    private var lastNotification: String? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ringer = Ringer(this)
+        CallManager.service = this
+    }
+
+    override fun onDestroy() {
+        ringer.stop()
+        CallManager.service = null
+        CallManager.publish(emptyList(), emptyMap())
+        CallNotifications.cancelCall(this)
+        super.onDestroy()
+    }
+
+    override fun onCallAdded(call: Call) {
+        super.onCallAdded(call)
+        // Durante una llamada la IA no ocupa ni RAM ni CPU.
+        AiManager.onCallStarted()
+        val number = call.details.handle?.schemeSpecificPart
+        names[call] = call.details.contactDisplayName?.takeIf { it.isNotBlank() }
+            ?: Phonebook.lookupName(this, number)
+
+        val cb = object : Call.Callback() {
+            override fun onStateChanged(c: Call, state: Int) {
+                if (state == Call.STATE_ACTIVE) answered += c
+                refresh()
+            }
+            override fun onDetailsChanged(c: Call, details: Call.Details) = refresh()
+        }
+        callbacks[call] = cb
+        call.registerCallback(cb)
+
+        if (call.details.state == Call.STATE_RINGING) {
+            val others = calls.any { it != call && it.details.state != Call.STATE_RINGING }
+            if (others) {
+                callWaitingBuzz()
+            } else {
+                val silent = call.details.extras?.getBoolean(Call.EXTRA_SILENT_RINGING_REQUESTED) == true
+                ringer.start(call.details.handle, silent)
+            }
+        } else {
+            showCallScreen()
+        }
+        refresh()
+    }
+
+    override fun onCallRemoved(call: Call) {
+        super.onCallRemoved(call)
+        callbacks.remove(call)?.let { call.unregisterCallback(it) }
+        val wasAnswered = answered.remove(call)
+        val name = names.remove(call)
+        val number = call.details.handle?.schemeSpecificPart.orEmpty()
+        val connect = call.details.connectTimeMillis
+        val seconds = if (connect > 0) (System.currentTimeMillis() - connect) / 1000 else 0
+        if (wasAnswered && seconds >= 15 && Prefs.get(this).postCallNotes) {
+            CallNotifications.showPostCall(this, number, name, seconds)
+        }
+        refresh()
+        if (calls.isEmpty()) {
+            lastNotification = null
+            CallNotifications.cancelCall(this)
+            AiManager.onCallsEnded(applicationContext)
+        }
+    }
+
+    override fun onSilenceRinger() {
+        ringer.silence()
+    }
+
+    @Deprecated("Sigue llegando en Android 16; es lo más simple para saber altavoz/silencio")
+    override fun onCallAudioStateChanged(audioState: CallAudioState?) {
+        CallManager.publishAudio(audioState)
+    }
+
+    override fun onBringToForeground(showDialpad: Boolean) {
+        showCallScreen()
+    }
+
+    fun silenceRinging() = ringer.silence()
+
+    private fun refresh() {
+        CallManager.publish(calls, names)
+        val list = CallManager.calls.value
+        if (list.none { it.state == Call.STATE_RINGING }) ringer.stop()
+        val primary = CallManager.primary(list)
+        // Solo se vuelve a publicar si cambia algo visible (evita relanzar la pantalla completa).
+        val key = primary?.let { "${System.identityHashCode(it.call)}|${it.state}|${it.title}|${it.connectTime}" }
+        if (key == lastNotification) return
+        lastNotification = key
+        when {
+            primary == null -> CallNotifications.cancelCall(this)
+            primary.state == Call.STATE_RINGING -> CallNotifications.showIncoming(this, primary)
+            else -> CallNotifications.showOngoing(this, primary)
+        }
+    }
+
+    private fun showCallScreen() {
+        runCatching {
+            startActivity(
+                Intent(this, InCallActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            )
+        }.onFailure { Log.w("InCall", "No se pudo abrir la pantalla de llamada", it) }
+    }
+
+    /** Llamada en espera: dos toques suaves en vez del timbre completo. */
+    private fun callWaitingBuzz() {
+        val v = getSystemService(VibratorManager::class.java).defaultVibrator
+        v.vibrate(
+            VibrationEffect.createWaveform(longArrayOf(0, 120, 150, 120), intArrayOf(0, 200, 0, 200), -1),
+            VibrationAttributes.createForUsage(VibrationAttributes.USAGE_RINGTONE),
+        )
+    }
+}

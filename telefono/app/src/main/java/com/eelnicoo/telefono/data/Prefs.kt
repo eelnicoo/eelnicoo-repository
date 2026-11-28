@@ -1,0 +1,123 @@
+package com.eelnicoo.telefono.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
+
+/** Ajustes de la app. Todo se guarda en el propio móvil (SharedPreferences). */
+class Prefs private constructor(context: Context) {
+
+    private val sp: SharedPreferences =
+        context.applicationContext.getSharedPreferences("ajustes", Context.MODE_PRIVATE)
+
+    /** Cambia cada vez que se toca un ajuste, para que la interfaz se refresque. */
+    private val _version = MutableStateFlow(0)
+    val version: StateFlow<Int> = _version
+
+    private fun bump() { _version.value++ }
+
+    private fun bool(key: String, def: Boolean) = sp.getBoolean(key, def)
+    private fun setBool(key: String, v: Boolean) { sp.edit().putBoolean(key, v).apply(); bump() }
+
+    // --- Timbre ---
+    var vibrationPattern: String
+        get() = sp.getString("vib_pattern", "clasica")!!
+        set(v) { sp.edit().putString("vib_pattern", v).apply(); bump() }
+
+    var vibrationIntensity: Int
+        get() = sp.getInt("vib_intensity", 100)
+        set(v) { sp.edit().putInt("vib_intensity", v).apply(); bump() }
+
+    var vibrateWhenRinging: Boolean
+        get() = bool("vib_ring", true)
+        set(v) = setBool("vib_ring", v)
+
+    var vibrateWhenSilent: Boolean
+        get() = bool("vib_silent", true)
+        set(v) = setBool("vib_silent", v)
+
+    /** null = tono propio de la app; "system" = tono del sistema; otro = URI elegida. */
+    var ringtoneUri: String?
+        get() = sp.getString("ringtone_uri", null)
+        set(v) { sp.edit().putString("ringtone_uri", v).apply(); bump() }
+
+    var ringtoneName: String
+        get() = sp.getString("ringtone_name", "Marimba Teléfono")!!
+        set(v) { sp.edit().putString("ringtone_name", v).apply(); bump() }
+
+    var flipToSilence: Boolean
+        get() = bool("flip_silence", true)
+        set(v) = setBool("flip_silence", v)
+
+    // --- Filtro de llamadas ---
+    var silenceUnknown: Boolean
+        get() = bool("silence_unknown", false)
+        set(v) = setBool("silence_unknown", v)
+
+    var repeatedCalls: Boolean
+        get() = bool("repeated_calls", true)
+        set(v) = setBool("repeated_calls", v)
+
+    var blockHidden: Boolean
+        get() = bool("block_hidden", false)
+        set(v) = setBool("block_hidden", v)
+
+    var quickReplies: List<String>
+        get() {
+            val raw = sp.getString("quick_replies", null) ?: return DEFAULT_REPLIES
+            return runCatching {
+                val arr = JSONArray(raw)
+                List(arr.length()) { arr.getString(it) }
+            }.getOrDefault(DEFAULT_REPLIES)
+        }
+        set(v) { sp.edit().putString("quick_replies", JSONArray(v).toString()).apply(); bump() }
+
+    // --- IA local ---
+    var modelPath: String?
+        get() = sp.getString("model_path", null)
+        set(v) { sp.edit().putString("model_path", v).apply(); bump() }
+
+    var modelName: String?
+        get() = sp.getString("model_name", null)
+        set(v) { sp.edit().putString("model_name", v).apply(); bump() }
+
+    /** "cpu" o "gpu". */
+    var aiBackend: String
+        get() = sp.getString("ai_backend", "cpu")!!
+        set(v) { sp.edit().putString("ai_backend", v).apply(); bump() }
+
+    var aiUnloadMinutes: Int
+        get() = sp.getInt("ai_unload_min", 2)
+        set(v) { sp.edit().putInt("ai_unload_min", v).apply(); bump() }
+
+    var postCallNotes: Boolean
+        get() = bool("post_call_notes", true)
+        set(v) = setBool("post_call_notes", v)
+
+    var aiDigest: String?
+        get() = sp.getString("ai_digest", null)
+        set(v) { sp.edit().putString("ai_digest", v).apply(); bump() }
+
+    var aiDigestTime: Long
+        get() = sp.getLong("ai_digest_time", 0L)
+        set(v) { sp.edit().putLong("ai_digest_time", v).apply(); bump() }
+
+    var onboardingDone: Boolean
+        get() = bool("onboarding_done", false)
+        set(v) = setBool("onboarding_done", v)
+
+    companion object {
+        val DEFAULT_REPLIES = listOf(
+            "Ahora no puedo hablar, te llamo en un rato.",
+            "Estoy conduciendo, te llamo en cuanto pueda.",
+            "¿Me lo cuentas por mensaje?",
+            "Estoy en una reunión. Luego te llamo.",
+        )
+
+        @Volatile private var instance: Prefs? = null
+        fun get(context: Context): Prefs =
+            instance ?: synchronized(this) { instance ?: Prefs(context).also { instance = it } }
+    }
+}
