@@ -23,7 +23,7 @@ class Prefs private constructor(context: Context) {
 
     // --- Timbre ---
     var vibrationPattern: String
-        get() = sp.getString("vib_pattern", "clasica")!!
+        get() = sp.getString("vib_pattern", "iphone")!!
         set(v) { sp.edit().putString("vib_pattern", v).apply(); bump() }
 
     var vibrationIntensity: Int

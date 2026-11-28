@@ -174,9 +174,9 @@ private fun Onboarding(activity: MainActivity, isDefault: Boolean, permsOk: Bool
             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(24.dp))
-        Feature(Icons.Filled.Vibration, "Vibración fuerte y clásica", "Zumbidos largos al máximo del motor, como un iPhone.")
+        Feature(Icons.Filled.Vibration, "Vibración de iPhone", "El mismo ritmo de golpes y zumbidos, al máximo del motor.")
         Feature(Icons.Filled.AutoAwesome, "IA local", "Resume tus notas y te dice a quién llamar. Se carga solo cuando hace falta.")
-        Feature(Icons.Filled.Lock, "Nada sale del móvil", "La app no tiene permiso de Internet. Ni uno.")
+        Feature(Icons.Filled.Lock, "Nada sale del móvil", "Internet solo para bajar el modelo. Después le quitas el permiso de Red y todo sigue igual.")
         Spacer(Modifier.height(24.dp))
         Step(
             done = permsOk, title = "1. Permisos",

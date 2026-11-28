@@ -177,12 +177,12 @@ private fun ChatPane(data: PhoneData, onSettings: () -> Unit) {
                     Text("Falta el modelo de IA", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "La app no tiene Internet, así que el modelo se descarga desde el navegador y se importa. " +
-                            "Busca en Hugging Face «litert-community» un modelo .litertlm pequeño (Gemma 3 1B o Qwen 3 0.6B/1.7B van muy bien).",
+                        "Elige uno en Ajustes y la app lo descarga sola (Qwen 3 1,7B, 977 MB, es el recomendado). " +
+                            "Cuando acabe, puedes quitarle el permiso de Red: la IA funciona sin Internet.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(12.dp))
-                    Button(onClick = onSettings) { Text("Ir a Ajustes › IA local") }
+                    Button(onClick = onSettings) { Text("Descargar modelo") }
                     Spacer(Modifier.height(8.dp))
                     Text(
                         "Mientras tanto ya puedes decir «llama a…»: eso no necesita IA.",

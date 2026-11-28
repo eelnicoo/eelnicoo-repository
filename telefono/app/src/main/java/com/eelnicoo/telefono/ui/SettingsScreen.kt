@@ -1,10 +1,8 @@
 package com.eelnicoo.telefono.ui
 
-import android.Manifest
 import android.app.Activity
 import android.app.NotificationManager
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -73,7 +71,11 @@ import androidx.compose.ui.unit.dp
 import com.eelnicoo.telefono.MainActivity
 import com.eelnicoo.telefono.ai.AiJobs
 import com.eelnicoo.telefono.ai.AiManager
+import com.eelnicoo.telefono.ai.ModelCatalog
+import com.eelnicoo.telefono.ai.ModelDownloads
 import com.eelnicoo.telefono.ai.ModelStore
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import com.eelnicoo.telefono.data.Phonebook
 import com.eelnicoo.telefono.data.Prefs
 import com.eelnicoo.telefono.ring.Ringer
@@ -90,6 +92,8 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
     var previewPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var editReplies by remember { mutableStateOf(false) }
     var blocked by remember { mutableStateOf(Phonebook.blockedNumbers(ctx)) }
+    val downloads by remember { WorkManager.getInstance(ctx).getWorkInfosForUniqueWorkFlow(ModelDownloads.WORK) }
+        .collectAsState(initial = emptyList())
 
     DisposableEffect(Unit) {
         onDispose { previewPlayer?.release(); Ringer.stopPreview(ctx) }
@@ -305,27 +309,60 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                     if (name != null) {
                         Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                         Text(ModelStore.sizeLabel(ctx) ?: "", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    val download = downloads.firstOrNull { !it.state.isFinished }
+                    val failed = downloads.firstOrNull()?.takeIf { it.state == WorkInfo.State.FAILED }
+                        ?.outputData?.getString(ModelDownloads.KEY_ERROR)
+                    if (download != null) {
+                        val done = download.progress.getLong(ModelDownloads.KEY_DONE, 0)
+                        val total = download.progress.getLong(ModelDownloads.KEY_TOTAL, 0)
+                        Text(
+                            if (download.state == WorkInfo.State.ENQUEUED && done == 0L) "Esperando conexión…"
+                            else "Descargando… ${done / 1_000_000} de ${total / 1_000_000} MB",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        if (total > 0) LinearProgressIndicator(progress = { done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
+                        else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        TextButton(onClick = { ModelDownloads.cancel(ctx) }) { Text("Cancelar descarga") }
                     } else {
                         Text(
-                            "1. En el navegador, entra en huggingface.co/litert-community y descarga un modelo .litertlm pequeño " +
-                                "(por ejemplo Gemma 3 1B IT, o Qwen 3 0.6B / 1.7B).\n2. Pulsa «Importar modelo» y elígelo en Descargas.\n" +
-                                "La app lo copia dentro y después puedes borrar el original.",
+                            if (name == null) "Elige un modelo y la app lo descarga (de Hugging Face, sin cuenta):" else "Cambiar de modelo:",
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        ModelCatalog.MODELS.forEach { m ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        m.title + if (m.recommended) "  ★" else "",
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        "${m.description} ${if (m.sizeMb >= 1000) "%.1f GB".format(m.sizeMb / 1000f) else "${m.sizeMb} MB"}.",
+                                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                if (m.recommended) Button(onClick = { ModelDownloads.start(ctx, m) }) { Text("Bajar") }
+                                else OutlinedButton(onClick = { ModelDownloads.start(ctx, m) }) { Text("Bajar") }
+                            }
+                        }
                     }
+                    failed?.let { Text("No se pudo descargar: $it", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                     importing?.let {
                         Spacer(Modifier.height(8.dp))
                         Text("Importando… ${(it * 100).toInt()} %", style = MaterialTheme.typography.bodyMedium)
                         LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth())
                     }
                     importError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-                    Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(enabled = importing == null, onClick = { modelPicker.launch(arrayOf("*/*")) }) {
-                            Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
-                            Text(if (name == null) "Importar modelo" else "Cambiar")
+                        TextButton(enabled = importing == null && download == null, onClick = { modelPicker.launch(arrayOf("*/*")) }) {
+                            Text("Importar archivo .litertlm")
                         }
-                        if (name != null) OutlinedButton(onClick = { ModelStore.remove(ctx) }) { Text("Quitar") }
+                        if (name != null) TextButton(onClick = { ModelStore.remove(ctx) }) { Text("Quitar modelo") }
                     }
                     HorizontalDivider(Modifier.padding(vertical = 10.dp))
                     Text("Motor", style = MaterialTheme.typography.titleMedium)
@@ -367,22 +404,26 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
             // --- Privacidad ---
             item { Header("Privacidad") }
             item {
-                val noInternet = ctx.packageManager.checkPermission(Manifest.permission.INTERNET, ctx.packageName) != PackageManager.PERMISSION_GRANTED
                 Group {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.CheckCircle, null, tint = if (noInternet) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                        Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            if (noInternet) "Sin permiso de Internet: es imposible que esta app envíe datos fuera del móvil."
-                            else "Atención: la app tiene permiso de Internet.",
+                            "Internet solo se usa para descargar el modelo de huggingface.co. Las llamadas, contactos, notas y lo que hablas con la IA nunca salen del móvil.",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        "El modelo, las notas y los resúmenes se guardan dentro de la app y no se incluyen en copias de seguridad.",
+                        "Cuando tengas el modelo, quítale a la app el permiso «Red» (GrapheneOS) y todo seguirá funcionando igual. " +
+                            "El modelo, las notas y los ajustes no entran en las copias de seguridad.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    TextButton(onClick = {
+                        runCatching {
+                            ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+                        }
+                    }) { Text("Abrir permisos de la app") }
                 }
             }
         }

@@ -46,11 +46,56 @@ object VibrationPatterns {
         )
     }
 
+    /**
+     * La vibración del vídeo de referencia de un iPhone, medida sobre el audio
+     * (cada pulso se oye en la grabación). Ciclo de 5,2 s:
+     * golpe fuerte · 7 pulsos · zumbido que crece y decrece · 7 pulsos ·
+     * zumbido medio · 5 pulsos · zumbido largo y suave · silencio.
+     * Los pulsos van cada ~110 ms y alternan fuerte y flojo, como en el original.
+     */
+    private fun iphone(): Pattern {
+        val t = ArrayList<Long>()
+        val a = ArrayList<Int>()
+        var now = 0L
+        fun at(start: Long) { if (start > now) { t += start - now; a += 0; now = start } }
+        fun hit(start: Long, dur: Long, amp: Int) { at(start); t += dur; a += amp; now += dur }
+        fun swell(start: Long, dur: Long, low: Int, high: Int) {
+            at(start)
+            val steps = (dur / 25).toInt()
+            for (i in 0 until steps) {
+                val x = i / (steps - 1f)
+                val tri = 1f - kotlin.math.abs(2f * x - 1f)
+                t += 25L; a += (low + (high - low) * tri).toInt()
+            }
+            now += steps * 25L
+        }
+        hit(0, 145, 255)
+        listOf(220L to 175, 330L to 185, 435L to 205, 545L to 170, 660L to 210, 775L to 165, 875L to 145)
+            .forEach { (s, amp) -> hit(s, if (amp >= 200) 40 else 35, amp) }
+        swell(935, 375, 170, 255)
+        listOf(1330L to 120, 1445L to 135, 1555L to 210, 1670L to 150, 1775L to 210, 1890L to 155, 2000L to 210)
+            .forEach { (s, amp) -> hit(s, if (amp >= 200) 40 else 28, amp) }
+        hit(2220, 30, 190); hit(2250, 240, 135)
+        listOf(2565L to 215, 2680L to 140, 2795L to 210, 2900L to 135, 3010L to 205)
+            .forEach { (s, amp) -> hit(s, if (amp >= 200) 38 else 28, amp) }
+        hit(3125, 30, 200); hit(3155, 625, 125)
+        at(IPHONE_CYCLE_MS)
+        return Pattern(
+            "iphone", "iPhone (la de tu vídeo)",
+            "Golpe, pulsos, zumbido que crece y otro largo. Ciclo de 5,2 s",
+            t.toLongArray(), a.toIntArray(),
+        )
+    }
+    private const val IPHONE_CYCLE_MS = 5200L
+
+    val IPHONE: Pattern = iphone()
+
     val CLASSIC: Pattern = build(1000L to 255, 1000L to 0).let { (t, a) ->
-        Pattern("clasica", "Clásica (estilo iPhone)", "Zumbido largo y fuerte, pausa, y vuelta a empezar", t, a)
+        Pattern("clasica", "Clásica", "Zumbido largo y fuerte, pausa, y vuelta a empezar", t, a)
     }
 
     val ALL: List<Pattern> = listOf(
+        IPHONE,
         CLASSIC,
         synced(),
         build(85L to 255, 110L to 0, 150L to 255, 855L to 0).let { (t, a) ->
@@ -69,7 +114,7 @@ object VibrationPatterns {
         },
     )
 
-    fun byId(id: String?): Pattern = ALL.firstOrNull { it.id == id } ?: CLASSIC
+    fun byId(id: String?): Pattern = ALL.firstOrNull { it.id == id } ?: IPHONE
 
     /** Escala las amplitudes a la intensidad elegida (10-100 %). */
     fun scaled(p: Pattern, intensityPercent: Int): IntArray {

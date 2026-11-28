@@ -1,12 +1,12 @@
 # Teléfono
 
-App de llamadas para Android (pensada para un Pixel 10 con GrapheneOS), con una IA local y sin acceso a Internet.
+App de llamadas para Android (pensada para un Pixel 10 con GrapheneOS), con una IA local que no envía nada fuera del móvil.
 
 ## Qué hace
 
 - **Sustituye a la app de teléfono**: teclado, recientes, contactos y pantalla de llamada propia (entrante, en curso, en espera, teclado DTMF, altavoz, Bluetooth, silencio). Todo en negro AMOLED.
 - **Timbre propio**: la app declara `IN_CALL_SERVICE_RINGING`, así que el tono y la vibración los pone ella y no el sistema.
-  - Vibración **«Clásica (estilo iPhone)»**: zumbidos largos al 100 % del motor. Hay más patrones (sincronizada con el tono, latido, rápida, S.O.S., staccato), con intensidad ajustable y botón «Probar».
+  - Vibración **«iPhone»**, sacada de un vídeo de referencia midiendo cada pulso en el audio. Es un ciclo de 5,2 s: un golpe fuerte, pulsos cada ~110 ms que alternan fuerte y flojo, un zumbido que crece y decrece, un zumbido medio y otro largo y suave. Hay más patrones (clásica, sincronizada con el tono, latido, rápida, S.O.S., staccato), con intensidad ajustable y botón «Probar».
   - Tono **«Marimba Teléfono»**: melodía original generada con `tools/marimba.py`. También se puede elegir un tono del sistema o cualquier archivo de audio propio.
   - Respeta el modo silencio y vibración, y No molestar. Se silencia al poner el móvil boca abajo.
 - **Filtro de llamadas** (sin IA, tiene que ser instantáneo): silenciar desconocidos, dejar sonar las llamadas repetidas (el mismo número dos veces en 3 minutos) y rechazar números ocultos. El bloqueo usa la lista del sistema.
@@ -29,11 +29,19 @@ Además no se usa con el móvil muy caliente, con el ahorro de batería activado
 
 ## Privacidad
 
-El manifiesto **quita el permiso `INTERNET`**, incluso si alguna librería lo pide. La app no puede enviar nada fuera del móvil. El modelo, las notas y los ajustes no entran en las copias de seguridad (`allowBackup=false` + `dataExtractionRules`).
+La app solo usa Internet en `ai/ModelDownload.kt`, para descargar el modelo de huggingface.co. Cuando el modelo está listo, una notificación avisa de que ya se le puede quitar el permiso «Red» en GrapheneOS, y la app sigue funcionando entera. Las llamadas, los contactos, las notas y las conversaciones con la IA nunca salen del móvil. El modelo, las notas y los ajustes no entran en las copias de seguridad (`allowBackup=false` + `dataExtractionRules`).
 
 ## Modelo
 
-Desde el navegador del móvil, descarga un modelo `.litertlm` pequeño de [litert-community en Hugging Face](https://huggingface.co/litert-community) (por ejemplo Gemma 3 1B IT, o Qwen 3 0,6B / 1,7B). Luego impórtalo en Ajustes › IA local › Importar modelo.
+Se elige en Ajustes › IA local y la app lo descarga sola, en segundo plano y retomando si se corta. Los modelos son de [litert-community](https://huggingface.co/litert-community) y no hace falta cuenta:
+
+| Modelo | Tamaño | |
+|---|---|---|
+| Qwen 3 1,7B (`Qwen3-1.7B_dynamic_wi4b32_afp32.litertlm`) | 977 MB | Recomendado |
+| Qwen 3 0,6B (`Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm`) | 343 MB | El más ligero |
+| Gemma 4 E2B (`gemma-4-E2B-it.litertlm`) | 2,6 GB | La mejor calidad |
+
+También se puede importar un `.litertlm` que ya tengas.
 
 ## Compilar
 
