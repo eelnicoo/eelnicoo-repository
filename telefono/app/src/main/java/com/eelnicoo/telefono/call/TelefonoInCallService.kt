@@ -13,6 +13,7 @@ import com.eelnicoo.telefono.data.Phonebook
 import com.eelnicoo.telefono.data.Prefs
 import com.eelnicoo.telefono.ring.Ringer
 import com.eelnicoo.telefono.rec.CallRecorder
+import com.eelnicoo.telefono.rec.ShizukuRecorder
 
 /**
  * El corazón de la app como teléfono predeterminado: Android le pasa aquí
@@ -46,6 +47,8 @@ class TelefonoInCallService : InCallService() {
         super.onCallAdded(call)
         // Durante una llamada la IA no ocupa ni RAM ni CPU.
         AiManager.onCallStarted()
+        // Si se graba con Shizuku, se arranca ya su proceso para que esté listo al descolgar.
+        Prefs.get(this).let { if (it.recordCalls && it.useShizuku) ShizukuRecorder.warmUp() }
         val number = call.details.handle?.schemeSpecificPart
         names[call] = call.details.contactDisplayName?.takeIf { it.isNotBlank() }
             ?: Phonebook.lookupName(this, number)
@@ -88,6 +91,7 @@ class TelefonoInCallService : InCallService() {
         refresh()
         if (calls.isEmpty()) {
             CallRecorder.stop(this)
+            if (CallRecorder.active.value == null) ShizukuRecorder.release()
             lastNotification = null
             CallNotifications.cancelCall(this)
             AiManager.onCallsEnded(applicationContext)

@@ -46,6 +46,8 @@ object CallRecorder {
         val auto: Boolean,
         val startedAt: Long,
         val startedElapsed: Long,
+        /** true si se graba la llamada de verdad (Shizuku); false si solo el micrófono. */
+        val bothSides: Boolean = false,
     )
 
     private val _active = MutableStateFlow<Active?>(null)
@@ -96,6 +98,8 @@ object CallRecorder {
 /** Servicio en primer plano que mantiene la grabación (obligatorio en Android para usar el micrófono). */
 class RecordingService : Service() {
     private var recorder: MediaRecorder? = null
+    private var shizukuMode = false
+    @Volatile private var stopRequested = false
     private val handler = Handler(Looper.getMainLooper())
     private var quietSince = 0L
 
@@ -125,6 +129,7 @@ class RecordingService : Service() {
             .build()
 
     private fun begin(intent: Intent) {
+        stopRequested = false
         channel()
         val number = intent.getStringExtra("number").orEmpty()
         val name = intent.getStringExtra("name")
@@ -136,38 +141,63 @@ class RecordingService : Service() {
         }.onFailure { Log.w(TAG, "No se pudo pasar a primer plano", it); stopSelf(); return }
 
         val file = Recordings.newFile(this, number, name, incoming)
-        // VOICE_RECOGNITION capta casi sin filtrar (el altavoz se oye); si no, el micrófono normal.
-        val rec = listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC).firstNotNullOfOrNull { src ->
-            runCatching {
-                MediaRecorder(this).apply {
-                    setAudioSource(src)
-                    setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                    setAudioChannels(1)
-                    setAudioSamplingRate(16000) // voz: 16 kHz sobra y es lo que escucha la IA
-                    setAudioEncodingBitRate(32000)
-                    setOutputFile(file.absolutePath)
-                    prepare()
-                    start()
+        val prefs = Prefs.get(this)
+        // Fuera del hilo principal: arrancar Shizuku puede tardar un segundo.
+        Thread {
+            // 1) Con Shizuku: la llamada de verdad, las dos voces.
+            var both = false
+            if (prefs.useShizuku && ShizukuRecorder.refresh() == ShizukuRecorder.Status.READY) {
+                val err = ShizukuRecorder.start(file)
+                if (err == null) both = true else Log.w(TAG, "Shizuku no ha podido grabar: $err")
+            }
+            // 2) Si no, el micrófono. VOICE_RECOGNITION capta casi sin filtrar (el altavoz se oye).
+            val rec = if (both) null else listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
+                .firstNotNullOfOrNull { src ->
+                    runCatching {
+                        MediaRecorder(this).apply {
+                            setAudioSource(src)
+                            setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                            setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                            setAudioChannels(1)
+                            setAudioSamplingRate(16000) // voz: 16 kHz sobra y es lo que escucha la IA
+                            setAudioEncodingBitRate(32000)
+                            setOutputFile(file.absolutePath)
+                            prepare()
+                            start()
+                        }
+                    }.onFailure { Log.w(TAG, "Fuente $src no disponible", it) }.getOrNull()
                 }
-            }.onFailure { Log.w(TAG, "Fuente $src no disponible", it); file.delete() }.getOrNull()
-        }
-        if (rec == null) { stopSelf(); return }
-        recorder = rec
-        if (Prefs.get(this).speakerWhenRecording) CallManager.setSpeaker(true)
-        CallRecorder.setActive(
-            CallRecorder.Active(file, number, name, incoming, auto, System.currentTimeMillis(), SystemClock.elapsedRealtime())
-        )
-        quietSince = 0L
-        handler.post(watch)
+            handler.post {
+                if (stopRequested) {
+                    // Se colgó mientras se preparaba la grabación
+                    if (both) { ShizukuRecorder.stop(); ShizukuRecorder.release() }
+                    rec?.runCatching { stop() }; rec?.release(); file.delete()
+                    stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return@post
+                }
+                if (!both && rec == null) { file.delete(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return@post }
+                recorder = rec
+                shizukuMode = both
+                if (!both && prefs.speakerWhenRecording) CallManager.setSpeaker(true)
+                CallRecorder.setActive(
+                    CallRecorder.Active(file, number, name, incoming, auto, System.currentTimeMillis(), SystemClock.elapsedRealtime(), both)
+                )
+                getSystemService(NotificationManager::class.java).notify(
+                    NOTIF_ID, notification(who + if (both) " · las dos voces" else " · solo micrófono"),
+                )
+                quietSince = 0L
+                handler.post(watch)
+            }
+        }.start()
     }
 
     /** Comprueba cada segundo si Android está silenciando la grabación. */
     private val watch = object : Runnable {
         override fun run() {
-            val r = recorder ?: return
-            val silencedByPolicy = runCatching { r.activeRecordingConfiguration?.isClientSilenced == true }.getOrDefault(false)
-            val amp = runCatching { r.maxAmplitude }.getOrDefault(1)
+            val r = recorder
+            if (r == null && !shizukuMode) return
+            val silencedByPolicy = r != null && runCatching { r.activeRecordingConfiguration?.isClientSilenced == true }.getOrDefault(false)
+            val amp = if (shizukuMode) ShizukuRecorder.maxAmplitude().let { if (it < 0) 1 else it }
+            else runCatching { r!!.maxAmplitude }.getOrDefault(1)
             val now = SystemClock.elapsedRealtime()
             if (amp == 0) { if (quietSince == 0L) quietSince = now } else quietSince = 0L
             CallRecorder.setSilenced(silencedByPolicy || (quietSince > 0 && now - quietSince > 4000))
@@ -176,8 +206,11 @@ class RecordingService : Service() {
     }
 
     private fun finish() {
+        stopRequested = true
         handler.removeCallbacks(watch)
         val a = CallRecorder.active.value
+        if (shizukuMode) { ShizukuRecorder.stop(); ShizukuRecorder.release() }
+        shizukuMode = false
         recorder?.runCatching { stop() }
         recorder?.release()
         recorder = null
@@ -205,7 +238,7 @@ class RecordingService : Service() {
     }
 
     override fun onDestroy() {
-        if (recorder != null) finish()
+        if (recorder != null || shizukuMode) finish()
         super.onDestroy()
     }
 

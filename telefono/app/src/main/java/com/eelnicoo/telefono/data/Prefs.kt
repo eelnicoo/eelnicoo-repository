@@ -95,6 +95,11 @@ class Prefs private constructor(context: Context) {
         get() = sp.getString("auto_record", "desconocidos")!!
         set(v) { sp.edit().putString("auto_record", v).apply(); bump() }
 
+    /** Grabar con Shizuku (las dos voces) cuando esté disponible. */
+    var useShizuku: Boolean
+        get() = bool("rec_shizuku", true)
+        set(v) = setBool("rec_shizuku", v)
+
     var speakerWhenRecording: Boolean
         get() = bool("rec_speaker", false)
         set(v) = setBool("rec_speaker", v)

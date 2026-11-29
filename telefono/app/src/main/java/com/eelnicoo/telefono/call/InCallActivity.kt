@@ -214,12 +214,14 @@ private fun CallScreen(onFinished: () -> Unit, onProximity: (Boolean) -> Unit) {
                     Box(Modifier.size(10.dp).clip(CircleShape).background(Palette.Red))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "Grabando " + formatTimer((now - r.startedAt).coerceAtLeast(0) / 1000) + if (r.auto) " (automática)" else "",
+                        "Grabando " + formatTimer((now - r.startedAt).coerceAtLeast(0) / 1000) +
+                            (if (r.bothSides) " · las dos voces" else " · micrófono") + if (r.auto) " (automática)" else "",
                         color = Color.White, fontSize = 14.sp,
                     )
                 }
                 val speakerOn = audio?.route == CallAudioState.ROUTE_SPEAKER
                 val hint = when {
+                    r.bothSides -> if (silenced) "La grabación está llegando en silencio." else null
                     silenced -> "Android está silenciando la grabación: activa el servicio de accesibilidad de Teléfono en Ajustes."
                     !speakerOn -> "Solo se graba tu voz. Pon el altavoz para que se grabe también la otra persona."
                     else -> null

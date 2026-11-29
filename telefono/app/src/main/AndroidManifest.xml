@@ -125,6 +125,15 @@
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/recorder_accessibility" />
         </service>
 
+        <!-- Shizuku: por aquí le llega a la app la conexión con Shizuku -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
         <!-- «Modelos de IA» y «Grabaciones de llamadas» en la app Archivos -->
         <provider
             android:name=".ai.ModelsProvider"

@@ -12,8 +12,8 @@ android {
         applicationId = "com.eelnicoo.telefono"
         minSdk = 34
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.6.0"
+        versionCode = 11
+        versionName = "1.7.0"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -44,7 +44,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        aidl = true
+    }
     packaging {
         jniLibs { useLegacyPackaging = false }
         resources { excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "THIRD_PARTY_NOTICE.txt") }
@@ -72,4 +75,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
     implementation("androidx.work:work-runtime-ktx:2.11.0")
     implementation("com.google.ai.edge.litertlm:litertlm-android:0.20.0")
+    // Shizuku: grabar el audio de la llamada (las dos voces) con permisos de ADB
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }

@@ -76,6 +76,7 @@ import com.eelnicoo.telefono.ai.ModelDownloads
 import com.eelnicoo.telefono.ai.ModelStore
 import com.eelnicoo.telefono.ai.ModelsProvider
 import com.eelnicoo.telefono.rec.CallRecorder
+import com.eelnicoo.telefono.rec.ShizukuRecorder
 import com.eelnicoo.telefono.ai.InstalledModel
 import com.eelnicoo.telefono.ring.ToneRhythms
 import androidx.compose.runtime.LaunchedEffect
@@ -140,6 +141,7 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
         if (ok) prefs.recordCalls = true
     }
     val a11yOn = remember(activity.resumeTick.intValue) { CallRecorder.accessibilityEnabled(ctx) }
+    LaunchedEffect(activity.resumeTick.intValue) { runCatching { ShizukuRecorder.refresh() } }
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         activity.resumeTick.intValue++
     }
@@ -380,6 +382,44 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                     }
                     if (prefs.recordCalls) {
                         Spacer(Modifier.height(6.dp))
+                        // --- Shizuku: las dos voces ---
+                        val shz by ShizukuRecorder.status.collectAsState()
+                        Toggle(
+                            "Grabar con Shizuku (las dos voces)",
+                            "Graba la llamada de verdad, sin altavoz. Si Shizuku no está en marcha, se graba el micrófono.",
+                            prefs.useShizuku,
+                        ) { prefs.useShizuku = it }
+                        if (prefs.useShizuku) {
+                            val (ok, msg) = when (shz) {
+                                ShizukuRecorder.Status.READY -> true to "Shizuku listo: se graban las dos voces."
+                                ShizukuRecorder.Status.NO_PERMISSION -> false to "Shizuku está en marcha, pero falta darle permiso a Teléfono."
+                                ShizukuRecorder.Status.NO_CAPTURE_PERMISSION -> false to "En este móvil Shizuku no tiene permiso para grabar llamadas: se usará el micrófono."
+                                ShizukuRecorder.Status.NOT_RUNNING -> false to "Shizuku no está en marcha. Después de reiniciar el móvil hay que activarlo otra vez desde su app."
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    if (ok) Icons.Filled.CheckCircle else Icons.Filled.Warning, null,
+                                    tint = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(msg, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            }
+                            when (shz) {
+                                ShizukuRecorder.Status.NO_PERMISSION ->
+                                    TextButton(onClick = { ShizukuRecorder.requestPermission() }) { Text("Dar permiso a Teléfono") }
+                                ShizukuRecorder.Status.NOT_RUNNING -> TextButton(onClick = {
+                                    val i = ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                                    if (i != null) ctx.startActivity(i)
+                                    else android.widget.Toast.makeText(ctx, "No encuentro la app Shizuku", android.widget.Toast.LENGTH_SHORT).show()
+                                }) { Text("Abrir Shizuku") }
+                                else -> Unit
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                        Text(
+                            if (prefs.useShizuku) "Si Shizuku no está disponible (solo micrófono):" else "Grabación por micrófono:",
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 if (a11yOn) Icons.Filled.CheckCircle else Icons.Filled.Warning, null,
