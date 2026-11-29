@@ -404,6 +404,17 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                                 Spacer(Modifier.width(10.dp))
                                 Text(msg, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             }
+                            val lastErr by ShizukuRecorder.lastError.collectAsState()
+                            lastErr?.let {
+                                Text("La última vez no pudo grabar: $it", style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error)
+                            }
+                            var diag by remember { mutableStateOf<String?>(null) }
+                            TextButton(onClick = {
+                                diag = "Probando…"
+                                scope.launch { diag = withContext(Dispatchers.IO) { ShizukuRecorder.diagnose() } }
+                            }) { Text("Probar Shizuku") }
+                            diag?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             when (shz) {
                                 ShizukuRecorder.Status.NO_PERMISSION ->
                                     TextButton(onClick = { ShizukuRecorder.requestPermission() }) { Text("Dar permiso a Teléfono") }

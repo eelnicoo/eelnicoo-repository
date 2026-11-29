@@ -146,7 +146,7 @@ class RecordingService : Service() {
         Thread {
             // 1) Con Shizuku: la llamada de verdad, las dos voces.
             var both = false
-            if (prefs.useShizuku && ShizukuRecorder.refresh() == ShizukuRecorder.Status.READY) {
+            if (prefs.useShizuku) {
                 val err = ShizukuRecorder.start(file)
                 if (err == null) both = true else Log.w(TAG, "Shizuku no ha podido grabar: $err")
             }

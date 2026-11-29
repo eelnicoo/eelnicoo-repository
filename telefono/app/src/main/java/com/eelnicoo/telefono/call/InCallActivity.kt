@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eelnicoo.telefono.ai.AiJobs
 import com.eelnicoo.telefono.rec.CallRecorder
+import com.eelnicoo.telefono.rec.ShizukuRecorder
 import com.eelnicoo.telefono.data.Notes
 import com.eelnicoo.telefono.data.Phonebook
 import com.eelnicoo.telefono.data.Prefs
@@ -220,8 +221,10 @@ private fun CallScreen(onFinished: () -> Unit, onProximity: (Boolean) -> Unit) {
                     )
                 }
                 val speakerOn = audio?.route == CallAudioState.ROUTE_SPEAKER
+                val shzErr by ShizukuRecorder.lastError.collectAsState()
                 val hint = when {
                     r.bothSides -> if (silenced) "La grabación está llegando en silencio." else null
+                    Prefs.get(ctx).useShizuku && shzErr != null -> "Shizuku no ha podido grabar: $shzErr"
                     silenced -> "Android está silenciando la grabación: activa el servicio de accesibilidad de Teléfono en Ajustes."
                     !speakerOn -> "Solo se graba tu voz. Pon el altavoz para que se grabe también la otra persona."
                     else -> null

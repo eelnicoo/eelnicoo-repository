@@ -34,11 +34,25 @@ class ShizukuRecorderService : IRecorderService.Stub {
         exitProcess(0)
     }
 
+    /**
+     * Contexto con el paquete «com.android.shell»: Shizuku nos da uno con el nombre de
+     * nuestra app pero corriendo como usuario shell, y Android rechaza grabar si el
+     * paquete no es de ese usuario.
+     */
+    private fun shellContext(): Context? = runCatching {
+        val base = context ?: run {
+            // Sin contexto de Shizuku: se saca el del sistema de este proceso.
+            val at = Class.forName("android.app.ActivityThread")
+            val cur = at.getMethod("currentActivityThread").invoke(null) ?: at.getMethod("systemMain").invoke(null)
+            at.getMethod("getSystemContext").invoke(cur) as Context
+        }
+        base.createPackageContext("com.android.shell", 0)
+    }.getOrNull()
+
     @Suppress("DEPRECATION")
-    override fun start(file: ParcelFileDescriptor): String? {
-        stop()
-        return try {
-            val r = if (context != null) MediaRecorder(context) else MediaRecorder()
+    private fun build(ctx: Context?, file: ParcelFileDescriptor): MediaRecorder {
+        val r = if (ctx != null) MediaRecorder(ctx) else MediaRecorder()
+        try {
             r.setAudioSource(MediaRecorder.AudioSource.VOICE_CALL)
             r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
@@ -48,15 +62,43 @@ class ShizukuRecorderService : IRecorderService.Stub {
             r.setOutputFile(file.fileDescriptor)
             r.prepare()
             r.start()
-            recorder = r
-            null
+            return r
         } catch (t: Throwable) {
-            recorder?.runCatching { release() }
-            recorder = null
-            t.toString()
+            runCatching { r.release() }
+            throw t
+        }
+    }
+
+    override fun start(file: ParcelFileDescriptor): String? {
+        stop()
+        val errors = ArrayList<String>()
+        try {
+            // Se prueba primero como «shell», luego con lo que nos dé Shizuku.
+            for ((label, ctx) in listOf("shell" to shellContext(), "app" to context, "sin contexto" to null)) {
+                if (label != "sin contexto" && ctx == null) continue
+                try {
+                    // Cada intento empieza el archivo desde cero
+                    runCatching { android.system.Os.ftruncate(file.fileDescriptor, 0); android.system.Os.lseek(file.fileDescriptor, 0, 0) }
+                    recorder = build(ctx, file)
+                    return null
+                } catch (t: Throwable) {
+                    errors += "$label: ${t.javaClass.simpleName}: ${t.message}"
+                }
+            }
+            return errors.joinToString(" | ")
         } finally {
             runCatching { file.close() } // MediaRecorder ya tiene su propia copia del descriptor
         }
+    }
+
+    override fun info(): String {
+        val uid = android.os.Process.myUid()
+        val ctx = shellContext() ?: context
+        val perm = runCatching {
+            ctx?.checkSelfPermission("android.permission.CAPTURE_AUDIO_OUTPUT") == android.content.pm.PackageManager.PERMISSION_GRANTED
+        }.getOrNull()
+        return "uid=$uid · paquete=${ctx?.packageName ?: "?"} · grabar llamadas=" +
+            when (perm) { true -> "sí"; false -> "no"; null -> "?" }
     }
 
     override fun stop() {
@@ -79,6 +121,10 @@ object ShizukuRecorder {
 
     private val _status = MutableStateFlow(Status.NOT_RUNNING)
     val status: StateFlow<Status> = _status
+
+    /** Por qué no se pudo grabar con Shizuku la última vez (null si fue bien). */
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError
 
     @Volatile private var service: IRecorderService? = null
     private var bound = false
@@ -148,16 +194,30 @@ object ShizukuRecorder {
     }
 
     /** Graba la llamada en [file]. Devuelve null si va bien, o el motivo por el que no. */
-    fun start(file: File, timeoutMs: Long = 3000): String? {
-        if (refresh() != Status.READY) return "Shizuku no está listo"
-        val s = awaitService(timeoutMs) ?: return "El servicio de Shizuku no ha respondido"
-        return runCatching {
-            val pfd = ParcelFileDescriptor.open(
-                file,
-                ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
-            )
-            pfd.use { s.start(it) }
-        }.getOrElse { it.toString() }
+    fun start(file: File, timeoutMs: Long = 4000): String? {
+        val st = refresh()
+        val err = if (st != Status.READY) "Shizuku no está listo ($st)" else {
+            val s = awaitService(timeoutMs)
+            if (s == null) "El servicio de Shizuku no ha arrancado a tiempo"
+            else runCatching {
+                val pfd = ParcelFileDescriptor.open(
+                    file,
+                    ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
+                )
+                pfd.use { s.start(it) }
+            }.getOrElse { it.toString() }
+        }
+        _lastError.value = err
+        return err
+    }
+
+    /** Para el botón «Probar Shizuku» de Ajustes. Llamar fuera del hilo principal. */
+    fun diagnose(): String {
+        val st = refresh()
+        if (st == Status.NOT_RUNNING) return "Shizuku no está en marcha"
+        if (st == Status.NO_PERMISSION) return "Falta darle permiso a Teléfono en Shizuku"
+        val s = awaitService(4000) ?: return "El servicio de Shizuku no ha arrancado (¿Shizuku actualizado?)"
+        return runCatching { "Servicio en marcha · " + s.info() }.getOrElse { "Error: $it" }
     }
 
     fun stop() { runCatching { service?.stop() } }

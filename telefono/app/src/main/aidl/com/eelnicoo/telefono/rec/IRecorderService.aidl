@@ -11,4 +11,7 @@ interface IRecorderService {
     void stop() = 2;
 
     int maxAmplitude() = 3;
+
+    // Diagnóstico: con qué usuario corre y si tiene el permiso de grabar llamadas.
+    String info() = 4;
 }
