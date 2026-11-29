@@ -6,7 +6,10 @@ App de llamadas para Android (pensada para un Pixel 10 con GrapheneOS), con una 
 
 - **Sustituye a la app de teléfono**: teclado, recientes, contactos y pantalla de llamada propia (entrante, en curso, en espera, teclado DTMF, altavoz, Bluetooth, silencio). Todo en negro AMOLED.
 - **Timbre propio**: la app declara `IN_CALL_SERVICE_RINGING`, así que el tono y la vibración los pone ella y no el sistema.
-  - Vibración **«iPhone»**, sacada de un vídeo de referencia midiendo cada pulso en el audio. Es un ciclo de 5,2 s: un golpe fuerte, pulsos cada ~110 ms que alternan fuerte y flojo, un zumbido que crece y decrece, un zumbido medio y otro largo y suave. Hay más patrones (clásica, sincronizada con el tono, latido, rápida, S.O.S., staccato), con intensidad ajustable y botón «Probar».
+  - **Dos vibraciones distintas**, una por modo, que se eligen por separado:
+    - **Modo sonido → «iPhone con tono (sincronizada)»**: un pulso en cada una de las 27 notas del tono de iPhone (sacadas de un audio de referencia de 5,46 s), más fuerte en los acentos y con un final que se apaga. Mientras suena, la vibración se reinicia cada vez que el tono vuelve a empezar, para que no se descuadre.
+    - **Modo vibración → «iPhone (la de tu vídeo)»**: medida de un vídeo de referencia. Es un ciclo de 5,2 s: golpe fuerte, pulsos cada ~110 ms que alternan fuerte y flojo, un zumbido que crece y decrece, uno medio y otro largo y suave.
+    - Hay más patrones (clásica, sincronizada con la marimba, latido, rápida, S.O.S., staccato), con intensidad ajustable, «Probar» y «Probar con tono».
   - Tono **«Marimba Teléfono»**: melodía original generada con `tools/marimba.py`. También se puede elegir un tono del sistema o cualquier archivo de audio propio.
   - Respeta el modo silencio y vibración, y No molestar. Se silencia al poner el móvil boca abajo.
 - **Filtro de llamadas** (sin IA, tiene que ser instantáneo): silenciar desconocidos, dejar sonar las llamadas repetidas (el mismo número dos veces en 3 minutos) y rechazar números ocultos. El bloqueo usa la lista del sistema.

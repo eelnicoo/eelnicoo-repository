@@ -91,12 +91,14 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
     var importError by remember { mutableStateOf<String?>(null) }
     var previewPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var editReplies by remember { mutableStateOf(false) }
+    var pickFor by remember { mutableStateOf<String?>(null) }
+    var vibPreview by remember { mutableStateOf<MediaPlayer?>(null) }
     var blocked by remember { mutableStateOf(Phonebook.blockedNumbers(ctx)) }
     val downloads by remember { WorkManager.getInstance(ctx).getWorkInfosForUniqueWorkFlow(ModelDownloads.WORK) }
         .collectAsState(initial = emptyList())
 
     DisposableEffect(Unit) {
-        onDispose { previewPlayer?.release(); Ringer.stopPreview(ctx) }
+        onDispose { previewPlayer?.release(); vibPreview?.release(); Ringer.stopPreview(ctx) }
     }
 
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -228,18 +230,33 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
             item { Header("Vibración") }
             item {
                 Group {
-                    VibrationPatterns.ALL.forEach { p ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { prefs.vibrationPattern = p.id }.padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = prefs.vibrationPattern == p.id, onClick = { prefs.vibrationPattern = p.id })
-                            Column(Modifier.weight(1f)) {
-                                Text(p.name, style = MaterialTheme.typography.titleMedium)
-                                Text(p.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            TextButton(onClick = { Ringer.preview(ctx, p.id, prefs.vibrationIntensity) }) { Text("Probar") }
-                        }
+                    Text(
+                        "Dos vibraciones distintas: una cuando el móvil suena y otra cuando está en vibración.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    ModeRow(
+                        "En modo sonido", VibrationPatterns.byId(prefs.vibrationPatternRing, VibrationPatterns.IPHONE_TONE).name,
+                        onChange = { pickFor = "ring" },
+                        onTest = {
+                            vibPreview?.release()
+                            vibPreview = Ringer.preview(ctx, prefs.vibrationPatternRing, prefs.vibrationIntensity, withTone = true)
+                        },
+                        testLabel = "Probar con tono",
+                    )
+                    ModeRow(
+                        "En modo vibración", VibrationPatterns.byId(prefs.vibrationPatternSilent).name,
+                        onChange = { pickFor = "silent" },
+                        onTest = { Ringer.preview(ctx, prefs.vibrationPatternSilent, prefs.vibrationIntensity) },
+                        testLabel = "Probar",
+                    )
+                    if (VibrationPatterns.byId(prefs.vibrationPatternRing).syncWithTone && prefs.vibrationPatternRing == "iphone_tono" &&
+                        prefs.ringtoneUri == null
+                    ) {
+                        Text(
+                            "Para que la vibración del modo sonido cuadre nota a nota, elige como tono tu audio de iPhone (Tono › «Archivo…»).",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     Text("Intensidad: ${prefs.vibrationIntensity} %", style = MaterialTheme.typography.titleMedium)
@@ -248,7 +265,7 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                         value = slider, onValueChange = { slider = it },
                         onValueChangeFinished = {
                             prefs.vibrationIntensity = slider.toInt()
-                            Ringer.preview(ctx, prefs.vibrationPattern, prefs.vibrationIntensity)
+                            Ringer.preview(ctx, prefs.vibrationPatternSilent, prefs.vibrationIntensity)
                         },
                         valueRange = 10f..100f, steps = 8,
                     )
@@ -430,6 +447,57 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
     }
 
     if (editReplies) RepliesDialog(prefs) { editReplies = false }
+    pickFor?.let { mode ->
+        PatternDialog(
+            title = if (mode == "ring") "Vibración en modo sonido" else "Vibración en modo vibración",
+            selected = if (mode == "ring") prefs.vibrationPatternRing else prefs.vibrationPatternSilent,
+            onTest = { id -> Ringer.preview(ctx, id, prefs.vibrationIntensity) },
+            onPick = { id ->
+                if (mode == "ring") prefs.vibrationPatternRing = id else prefs.vibrationPatternSilent = id
+                pickFor = null
+            },
+            onClose = { Ringer.stopPreview(ctx); pickFor = null },
+        )
+    }
+}
+
+@Composable
+private fun ModeRow(title: String, value: String, onChange: () -> Unit, onTest: () -> Unit, testLabel: String) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onChange).padding(vertical = 6.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(value, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = onTest) { Text(testLabel) }
+            TextButton(onClick = onChange) { Text("Cambiar") }
+        }
+    }
+}
+
+@Composable
+private fun PatternDialog(title: String, selected: String, onTest: (String) -> Unit, onPick: (String) -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = {
+            LazyColumn {
+                items(VibrationPatterns.ALL.size) { i ->
+                    val p = VibrationPatterns.ALL[i]
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onPick(p.id) }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = selected == p.id, onClick = { onPick(p.id) })
+                        Column(Modifier.weight(1f)) {
+                            Text(p.name, style = MaterialTheme.typography.titleMedium)
+                            Text(p.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = { onTest(p.id) }) { Text("Probar") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Cerrar") } },
+    )
 }
 
 @Composable

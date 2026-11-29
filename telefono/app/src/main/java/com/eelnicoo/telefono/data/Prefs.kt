@@ -22,9 +22,15 @@ class Prefs private constructor(context: Context) {
     private fun setBool(key: String, v: Boolean) { sp.edit().putBoolean(key, v).apply(); bump() }
 
     // --- Timbre ---
-    var vibrationPattern: String
-        get() = sp.getString("vib_pattern", "iphone")!!
-        set(v) { sp.edit().putString("vib_pattern", v).apply(); bump() }
+    /** Vibración cuando el móvil está en modo sonido (suena y vibra). */
+    var vibrationPatternRing: String
+        get() = sp.getString("vib_pattern_ring", "iphone_tono")!!
+        set(v) { sp.edit().putString("vib_pattern_ring", v).apply(); bump() }
+
+    /** Vibración cuando el móvil está en modo vibración. */
+    var vibrationPatternSilent: String
+        get() = sp.getString("vib_pattern_silent", "iphone")!!
+        set(v) { sp.edit().putString("vib_pattern_silent", v).apply(); bump() }
 
     var vibrationIntensity: Int
         get() = sp.getInt("vib_intensity", 100)

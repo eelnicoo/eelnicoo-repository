@@ -1,11 +1,11 @@
 package com.eelnicoo.telefono.ring
 
 /**
- * Patrones de vibración para las llamadas.
+ * Patrones de vibración para las llamadas. Hay uno para el modo sonido y otro
+ * para el modo vibración (se eligen por separado en Ajustes).
  *
- * Apple no publica los tiempos exactos de sus vibraciones, así que estos están
- * hechos a oído y se pueden probar uno a uno en Ajustes. Todos usan la
- * amplitud máxima (255) del motor del Pixel, escalada por la intensidad elegida.
+ * Los dos «iPhone» están medidos sobre grabaciones reales; el resto, a oído.
+ * Todos usan hasta la amplitud máxima (255) del motor, escalada por la intensidad.
  */
 object VibrationPatterns {
 
@@ -15,6 +15,8 @@ object VibrationPatterns {
         val description: String,
         val timings: LongArray,
         val amplitudes: IntArray,
+        /** Va nota a nota con un tono: en modo sonido se reinicia cada vez que el tono vuelve a empezar. */
+        val syncWithTone: Boolean = false,
     )
 
     /** Instantes (ms) de las notas del tono «Marimba Teléfono» que marcan la vibración. 0 = nota, 1 = acento, 2 = final. */
@@ -40,9 +42,9 @@ object VibrationPatterns {
         }
         t += (RINGTONE_CYCLE_MS - now); a += 0
         return Pattern(
-            "sincronizada", "Sincronizada con el tono",
-            "Sigue el ritmo de la marimba, nota a nota",
-            t.toLongArray(), a.toIntArray(),
+            "sincronizada", "Sincronizada con la marimba",
+            "Sigue nota a nota el tono propio de la app",
+            t.toLongArray(), a.toIntArray(), syncWithTone = true,
         )
     }
 
@@ -90,11 +92,46 @@ object VibrationPatterns {
 
     val IPHONE: Pattern = iphone()
 
+    /**
+     * Vibración sincronizada con el tono de iPhone (el audio de 5,46 s que pasó el
+     * usuario): un pulso en cada una de sus 27 notas, más largo y fuerte en los
+     * acentos, y un final que se apaga poco a poco como el último acorde.
+     */
+    private fun iphoneTone(): Pattern {
+        val t = ArrayList<Long>()
+        val a = ArrayList<Int>()
+        var now = 0L
+        fun at(start: Long) { if (start > now) { t += start - now; a += 0; now = start } }
+        fun hit(start: Long, dur: Long, amp: Int) { at(start); t += dur; a += amp; now += dur }
+        listOf(
+            Triple(280L, 80L, 255), Triple(390L, 40L, 150), Triple(495L, 40L, 170), Triple(615L, 40L, 170),
+            Triple(720L, 80L, 255), Triple(835L, 40L, 170), Triple(950L, 40L, 150), Triple(1060L, 40L, 170),
+            Triple(1170L, 100L, 225), Triple(1395L, 40L, 170), Triple(1510L, 40L, 150), Triple(1615L, 40L, 170),
+            Triple(1730L, 40L, 170), Triple(1845L, 80L, 255), Triple(1955L, 60L, 225), Triple(2070L, 55L, 225),
+            Triple(2160L, 40L, 150), Triple(2295L, 80L, 170), Triple(2515L, 55L, 225), Triple(2600L, 40L, 150),
+            Triple(2755L, 40L, 170), Triple(2850L, 80L, 255), Triple(2965L, 40L, 170), Triple(3075L, 40L, 170),
+            Triple(3185L, 60L, 225), Triple(3300L, 60L, 225),
+        ).forEach { (s, d, amp) -> hit(s, d, amp) }
+        // Última nota: golpe y cola que se apaga
+        hit(3410, 120, 255)
+        for (i in 0 until 16) { t += 25L; a += (200 - i * 9); now += 25 }
+        at(IPHONE_TONE_CYCLE_MS)
+        return Pattern(
+            "iphone_tono", "iPhone con tono (sincronizada)",
+            "Va nota a nota con tu tono de iPhone. Elige ese audio como tono para que cuadren",
+            t.toLongArray(), a.toIntArray(), syncWithTone = true,
+        )
+    }
+    private const val IPHONE_TONE_CYCLE_MS = 5458L
+
+    val IPHONE_TONE: Pattern = iphoneTone()
+
     val CLASSIC: Pattern = build(1000L to 255, 1000L to 0).let { (t, a) ->
         Pattern("clasica", "Clásica", "Zumbido largo y fuerte, pausa, y vuelta a empezar", t, a)
     }
 
     val ALL: List<Pattern> = listOf(
+        IPHONE_TONE,
         IPHONE,
         CLASSIC,
         synced(),
@@ -114,7 +151,7 @@ object VibrationPatterns {
         },
     )
 
-    fun byId(id: String?): Pattern = ALL.firstOrNull { it.id == id } ?: IPHONE
+    fun byId(id: String?, fallback: Pattern = IPHONE): Pattern = ALL.firstOrNull { it.id == id } ?: fallback
 
     /** Escala las amplitudes a la intensidad elegida (10-100 %). */
     fun scaled(p: Pattern, intensityPercent: Int): IntArray {

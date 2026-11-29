@@ -15,6 +15,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
+import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
 import com.eelnicoo.telefono.R
@@ -55,8 +56,27 @@ class Ringer(private val context: Context) {
             AudioManager.RINGER_MODE_VIBRATE -> prefs.vibrateWhenSilent
             else -> false
         }
-        if (playSound) startSound()
-        if (vibrate) startVibration(prefs.vibrationPattern, prefs.vibrationIntensity)
+        // Dos vibraciones distintas: una para el modo sonido y otra para el modo vibración.
+        val pattern = if (mode == AudioManager.RINGER_MODE_NORMAL)
+            VibrationPatterns.byId(prefs.vibrationPatternRing, VibrationPatterns.IPHONE_TONE)
+        else VibrationPatterns.byId(prefs.vibrationPatternSilent, VibrationPatterns.IPHONE)
+        val intensity = prefs.vibrationIntensity
+        // Si la vibración va nota a nota con el tono, se reinicia cada vez que el tono vuelve a empezar.
+        val sync = playSound && vibrate && pattern.syncWithTone
+        if (playSound) startSound(loop = !sync)
+        val p = player
+        if (vibrate) {
+            if (sync && p != null) {
+                vibrateOnce(vibrator, pattern, intensity)
+                p.setOnCompletionListener { mp ->
+                    if (!isRinging) return@setOnCompletionListener
+                    mp.seekTo(0); mp.start()
+                    vibrateOnce(vibrator, pattern, intensity)
+                }
+            } else {
+                vibrateRepeating(vibrator, pattern, intensity)
+            }
+        }
         if (prefs.flipToSilence && (playSound || vibrate)) {
             flip = FlipDetector(context) { silence() }.also { it.start() }
         }
@@ -87,7 +107,7 @@ class Ringer(private val context: Context) {
         }
     }
 
-    private fun startSound() {
+    private fun startSound(loop: Boolean) {
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
@@ -95,35 +115,48 @@ class Ringer(private val context: Context) {
         focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(attrs).build().also { audio.requestAudioFocus(it) }
         val uri = resolveRingtone(context, prefs.ringtoneUri)
-        player = createPlayer(uri, attrs) ?: createPlayer(builtinUri(context), attrs)
-    }
-
-    private fun createPlayer(uri: Uri, attrs: AudioAttributes): MediaPlayer? = runCatching {
-        MediaPlayer().apply {
-            setAudioAttributes(attrs)
-            setDataSource(context, uri)
-            isLooping = true
-            prepare()
-            start()
-        }
-    }.onFailure { Log.w(TAG, "No se pudo reproducir $uri", it) }.getOrNull()
-
-    private fun startVibration(patternId: String, intensity: Int) {
-        if (!vibrator.hasVibrator()) return
-        val p = VibrationPatterns.byId(patternId)
-        val amps = VibrationPatterns.scaled(p, intensity)
-        val effect = if (vibrator.hasAmplitudeControl()) {
-            VibrationEffect.createWaveform(p.timings, amps, 0)
-        } else {
-            // Sin control de amplitud: un tramo «apagado» y otro «encendido», empezando por apagado.
-            val t = longArrayOf(0) + p.timings
-            VibrationEffect.createWaveform(t, 1)
-        }
-        vibrator.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_RINGTONE))
+        player = createPlayer(context, uri, attrs, loop) ?: createPlayer(context, builtinUri(context), attrs, loop)
     }
 
     companion object {
         private const val TAG = "Ringer"
+
+        private val ringAttrs get() = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_RINGTONE)
+
+        fun createPlayer(context: Context, uri: Uri, attrs: AudioAttributes, loop: Boolean): MediaPlayer? = runCatching {
+            MediaPlayer().apply {
+                setAudioAttributes(attrs)
+                setDataSource(context, uri)
+                isLooping = loop
+                prepare()
+                start()
+            }
+        }.onFailure { Log.w(TAG, "No se pudo reproducir $uri", it) }.getOrNull()
+
+        private fun effect(v: Vibrator, p: VibrationPatterns.Pattern, intensity: Int, repeat: Int): VibrationEffect {
+            if (v.hasAmplitudeControl()) {
+                return VibrationEffect.createWaveform(p.timings, VibrationPatterns.scaled(p, intensity), repeat)
+            }
+            // Sin control de amplitud: se juntan los tramos en «apagado/encendido», empezando por apagado.
+            val t = ArrayList<Long>()
+            var on = false
+            var acc = 0L
+            for (i in p.timings.indices) {
+                val isOn = p.amplitudes[i] > 0
+                if (isOn != on) { t += acc; acc = 0; on = isOn }
+                acc += p.timings[i]
+            }
+            t += acc
+            return VibrationEffect.createWaveform(t.toLongArray(), if (repeat >= 0) 0 else -1)
+        }
+
+        fun vibrateRepeating(v: Vibrator, p: VibrationPatterns.Pattern, intensity: Int) {
+            if (v.hasVibrator()) v.vibrate(effect(v, p, intensity, 0), ringAttrs)
+        }
+
+        fun vibrateOnce(v: Vibrator, p: VibrationPatterns.Pattern, intensity: Int) {
+            if (v.hasVibrator()) v.vibrate(effect(v, p, intensity, -1), ringAttrs)
+        }
 
         fun builtinUri(context: Context): Uri =
             Uri.parse("android.resource://${context.packageName}/${R.raw.marimba_telefono}")
@@ -135,21 +168,23 @@ class Ringer(private val context: Context) {
             else -> Uri.parse(pref)
         }
 
-        /** Para el botón «Probar» de Ajustes: vibra ~4 s con el patrón elegido. */
-        fun preview(context: Context, patternId: String, intensity: Int) {
+        /**
+         * Para el botón «Probar» de Ajustes. Con [withTone] suena el tono elegido a la vez
+         * (para comprobar que la vibración sincronizada cuadra); devuelve el reproductor para pararlo.
+         */
+        fun preview(context: Context, patternId: String, intensity: Int, withTone: Boolean = false): MediaPlayer? {
             val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
             val p = VibrationPatterns.byId(patternId)
-            val amps = VibrationPatterns.scaled(p, intensity)
-            // Repite el patrón hasta llenar unos 4 segundos.
-            val t = ArrayList<Long>(); val a = ArrayList<Int>()
-            var total = 0L
-            while (total < 4000) {
-                for (i in p.timings.indices) { t += p.timings[i]; a += amps[i]; total += p.timings[i] }
+            if (withTone) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+                val mp = createPlayer(context, resolveRingtone(context, Prefs.get(context).ringtoneUri), attrs, false)
+                vibrateOnce(vibrator, p, intensity)
+                return mp?.apply { setOnCompletionListener { it.release(); vibrator.cancel() } }
             }
-            vibrator.vibrate(
-                VibrationEffect.createWaveform(t.toLongArray(), a.toIntArray(), -1),
-                VibrationAttributes.createForUsage(VibrationAttributes.USAGE_RINGTONE),
-            )
+            vibrateOnce(vibrator, p, intensity)
+            return null
         }
 
         fun stopPreview(context: Context) =
