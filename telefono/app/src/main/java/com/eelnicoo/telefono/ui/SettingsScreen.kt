@@ -311,6 +311,10 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                         else "Este móvil no lo admite: se usa la vibración normal.",
                         prefs.hdVibration && hdOk,
                     ) { if (hdOk) prefs.hdVibration = it }
+                    if (hdOk && prefs.hdVibration) {
+                        val info = remember { Ringer.hdInfo(ctx.getSystemService(android.os.VibratorManager::class.java).defaultVibrator) }
+                        info?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
                     val ringVibOff = remember(activity.resumeTick.intValue) { Ringer.systemRingVibrationOff(ctx) }
                     if (ringVibOff == true) {
                         Text(
