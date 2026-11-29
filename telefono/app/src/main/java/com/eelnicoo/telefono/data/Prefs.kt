@@ -55,7 +55,7 @@ class Prefs private constructor(context: Context) {
 
     /** Agudos y graves en la vibración (Android 16, si el móvil lo admite). */
     var hdVibration: Boolean
-        get() = bool("hd_vibration", true)
+        get() = bool("hd_vibration", false)
         set(v) = setBool("hd_vibration", v)
 
     var flipToSilence: Boolean

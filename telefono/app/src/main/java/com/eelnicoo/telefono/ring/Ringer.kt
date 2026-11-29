@@ -167,13 +167,46 @@ class Ringer(private val context: Context) {
             val env = p.envelope ?: return null
             if (!supportsHd(v) || Build.VERSION.SDK_INT < 36) return null
             return runCatching {
+                // Se adapta a los límites del motor: si un tramo es más largo de lo que admite, se parte;
+                // si es más corto, se alarga. Si aun así no cabe, se usa la vibración normal.
+                val info = v.envelopeEffectInfo
+                val minD = info.minControlPointDurationMillis.coerceAtLeast(1)
+                val maxD = info.maxControlPointDurationMillis
+                if (minD > 30) return null // los golpes cortos no saldrían bien
                 val f = intensity.coerceIn(10, 100) / 100f
+                val pts = ArrayList<Triple<Float, Float, Long>>()
+                var prevI = 0f
+                var prevS = env.first().sharpness
+                for (pt in env) {
+                    val target = (pt.intensity * f).coerceIn(0f, 1f)
+                    val d = pt.durationMs.coerceAtLeast(minD)
+                    if (maxD in 1 until d) {
+                        val n = ((d + maxD - 1) / maxD).toInt()
+                        var used = 0L
+                        for (k in 1..n) {
+                            val frac = k / n.toFloat()
+                            val dk = if (k == n) d - used else d / n
+                            used += dk
+                            pts += Triple(prevI + (target - prevI) * frac, prevS + (pt.sharpness - prevS) * frac, dk)
+                        }
+                    } else {
+                        pts += Triple(target, pt.sharpness, d)
+                    }
+                    prevI = target; prevS = pt.sharpness
+                }
+                val total = pts.sumOf { it.third }
+                if (info.maxDurationMillis in 1 until total) return null
                 val b = VibrationEffect.BasicEnvelopeBuilder().setInitialSharpness(env.first().sharpness)
-                env.forEach { b.addControlPoint((it.intensity * f).coerceIn(0f, 1f), it.sharpness, it.durationMs) }
+                pts.forEach { (i, sh, d) -> b.addControlPoint(i, sh, d) }
                 val once = b.build()
                 if (repeat) VibrationEffect.createRepeatingEffect(once) else once
             }.onFailure { Log.w(TAG, "Sin agudos y graves: ${it.message}") }.getOrNull()
         }
+
+        /** ¿La vibración de llamadas está apagada en los ajustes del sistema? (null si no se sabe) */
+        fun systemRingVibrationOff(context: Context): Boolean? = runCatching {
+            android.provider.Settings.System.getInt(context.contentResolver, "ring_vibration_intensity") == 0
+        }.getOrNull()
 
         fun vibrateRepeating(v: Vibrator, p: VibrationPatterns.Pattern, intensity: Int, hd: Boolean = false) {
             if (!v.hasVibrator() || p.timings.isEmpty()) return

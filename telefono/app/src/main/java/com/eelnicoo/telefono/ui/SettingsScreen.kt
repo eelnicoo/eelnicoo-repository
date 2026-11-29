@@ -297,11 +297,21 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                     )
                     val hdOk = remember { Ringer.supportsHd(ctx.getSystemService(android.os.VibratorManager::class.java).defaultVibrator) }
                     Toggle(
-                        "Agudos y graves",
-                        if (hdOk) "Las «agudas» se notan agudas y los golpes graves, como en el iPhone. Tu móvil lo admite."
-                        else "Tu móvil no lo admite (hace falta Android 16): se usa la vibración normal.",
+                        "Agudos y graves (experimental)",
+                        if (hdOk) "Las «agudas» se notan agudas y los golpes graves. Pruébalo con «Probar»: si no vibra o se nota raro, déjalo apagado."
+                        else "Este móvil no lo admite: se usa la vibración normal.",
                         prefs.hdVibration && hdOk,
                     ) { if (hdOk) prefs.hdVibration = it }
+                    val ringVibOff = remember(activity.resumeTick.intValue) { Ringer.systemRingVibrationOff(ctx) }
+                    if (ringVibOff == true) {
+                        Text(
+                            "Ojo: la «Vibración de llamadas» está apagada en los ajustes del sistema, y así Android no deja vibrar a ninguna app de teléfono.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                        )
+                        TextButton(onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS)) } }) {
+                            Text("Abrir Sonido y vibración")
+                        }
+                    }
                     Toggle("Vibrar en modo sonido", "Suena y vibra a la vez", prefs.vibrateWhenRinging) { prefs.vibrateWhenRinging = it }
                     Toggle("Vibrar en modo vibración", "Cuando el móvil está en vibración", prefs.vibrateWhenSilent) { prefs.vibrateWhenSilent = it }
                     Toggle("Boca abajo para silenciar", "Gira el móvil mientras suena y se calla", prefs.flipToSilence) { prefs.flipToSilence = it }
