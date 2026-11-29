@@ -72,7 +72,7 @@ object VibrationPatterns {
 
     // Sin irse a los extremos: cuanto más lejos de la frecuencia propia del motor, más flojo vibra.
     private const val AGUDA = 0.68f
-    private const val GRAVE = 0.4f
+    private const val GRAVE = 0.3f
 
     /** En la versión con agudos y graves todo va un 25 % más fuerte (hasta el máximo). */
     private fun envI(amp: Int) = (amp / 255f * 1.25f).coerceAtMost(1f)
@@ -85,7 +85,8 @@ object VibrationPatterns {
     private fun iphoneDescribed(): Pattern {
         val ev = ArrayList<Ev>()
         fun aguda(start: Long, dur: Long, from: Int, to: Int = from) { ev += Ev(start, dur, from, to, AGUDA) }
-        fun golpes(first: Long, count: Int) { for (i in 0 until count) ev += Ev(first + i * 110L, 45, 255, 255, GRAVE) }
+        // Golpes de 60 ms a fuerza máxima (con un tramo plano arriba), para que peguen más fuerte.
+        fun golpes(first: Long, count: Int) { for (i in 0 until count) ev += Ev(first + i * 110L, 60, 255, 255, GRAVE) }
         aguda(0, 150, 210)
         golpes(230, 5)
         aguda(775, 375, 215)
