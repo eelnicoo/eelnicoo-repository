@@ -240,8 +240,8 @@ class Ringer(private val context: Context) {
                     if (prof.getOutputAccelerationGs(f) >= 0.6f * bestA) grave = f else break
                     f -= 1f
                 }
-                // Golpes graves: lo más abajo posible con al menos el 60 % de la fuerza.
-                best to grave
+                // Los golpes, un poco menos graves: un 30 % del camino hacia las agudas.
+                best to (grave + (best - grave) * 0.3f)
             }.getOrNull()
         }
 
