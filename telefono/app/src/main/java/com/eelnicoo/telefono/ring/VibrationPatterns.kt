@@ -72,7 +72,7 @@ object VibrationPatterns {
 
     // Sin irse a los extremos: cuanto más lejos de la frecuencia propia del motor, más flojo vibra.
     private const val AGUDA = 0.68f
-    private const val GRAVE = 0.32f
+    private const val GRAVE = 0.4f
 
     /** En la versión con agudos y graves todo va un 25 % más fuerte (hasta el máximo). */
     private fun envI(amp: Int) = (amp / 255f * 1.25f).coerceAtMost(1f)
