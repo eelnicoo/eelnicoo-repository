@@ -15,7 +15,9 @@ App de llamadas para Android (pensada para un Pixel 10 con GrapheneOS), con una 
 - **Filtro de llamadas** (sin IA, tiene que ser instantáneo): silenciar desconocidos, dejar sonar las llamadas repetidas (el mismo número dos veces en 3 minutos) y rechazar números ocultos. El bloqueo usa la lista del sistema.
 - **Al rechazar**: responder con un SMS rápido o pedir un «recuérdamelo» dentro de 15 min, 1 h o 3 h.
 - **IA local (LiteRT-LM)**:
-  - Asistente de chat sobre tus llamadas («¿quién me ha llamado hoy?», «¿a quién tengo que devolver la llamada?»), que propone botones para llamar o mandar un SMS. Las órdenes del tipo «llama a Pablo» se resuelven sin cargar la IA.
+  - Asistente de chat sobre tus llamadas, que propone botones para llamar o mandar un SMS.
+    - **Las preguntas de datos se contestan sin IA** (`ai/CallStats.kt`), calculando sobre todo el registro: con quién hablas o llamas más (hoy, ayer, semana, mes, año o siempre), quién te ha llamado, a quién tienes que devolver la llamada, cuánto has hablado con alguien y cuándo fue la última vez. También «llama a Pablo» y los saludos. Así es instantáneo y siempre acierta (un modelo pequeño no sabe contar cientos de llamadas).
+    - El resto va a la IA, con las estadísticas ya calculadas y la pregunta en el mismo mensaje que los datos.
   - Notas después de llamar: al colgar sale una notificación para escribir una nota desde ella misma, y la IA la resume y saca la tarea pendiente.
   - Tarjeta «Pendiente de devolver» en Recientes, con un resumen que la IA prepara mientras el móvil carga.
 

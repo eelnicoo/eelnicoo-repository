@@ -66,6 +66,9 @@ import com.eelnicoo.telefono.ai.AiStatus
 import com.eelnicoo.telefono.ai.AiUnavailable
 import com.eelnicoo.telefono.ai.AiUse
 import com.eelnicoo.telefono.ai.Assistant
+import com.eelnicoo.telefono.ai.CallStats
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.eelnicoo.telefono.ai.AssistantAction
 import com.eelnicoo.telefono.data.Notes
 import kotlinx.coroutines.Job
@@ -81,8 +84,8 @@ private val chat = mutableStateListOf<ChatMsg>()
 private val SUGGESTIONS = listOf(
     "¿Quién me ha llamado hoy?",
     "¿A quién tengo que devolver la llamada?",
-    "¿Con quién he hablado más esta semana?",
-    "¿Qué tengo pendiente de mis llamadas?",
+    "¿Con quién he llamado más esta semana?",
+    "¿Con quién he hablado más este año?",
 )
 
 @Composable
@@ -149,14 +152,27 @@ private fun ChatPane(data: PhoneData, onSettings: () -> Unit) {
         }
         val answer = ChatMsg(false, "…")
         chat += answer
-        val history = chat.dropLast(2).zipWithNext().filter { (a, b) -> a.fromUser && !b.fromUser && !b.error && !b.local }
-            .takeLast(3).map { (a, b) -> a.text to b.text }
+        // La última pregunta y respuesta, por si esta es de seguimiento («¿y el segundo?»).
+        val previous = chat.dropLast(2).zipWithNext().lastOrNull { (a, b) -> a.fromUser && !b.fromUser && !b.error }
+            ?.let { (a, b) -> a.text to b.text }
         job = scope.launch {
+            // 1) Preguntas de datos: se calculan sobre todo el registro, sin despertar a la IA.
+            val local = withContext(Dispatchers.IO) { runCatching { CallStats.localAnswer(ctx, q, data.contacts) }.getOrNull() }
+            if (local != null) {
+                chat[chat.indexOf(answer)] = ChatMsg(false, local.text, local.actions, local = true)
+                return@launch
+            }
+            // 2) El resto, a la IA, con las estadísticas ya hechas.
             try {
-                val context = Assistant.context(ctx, data.calls, data.contacts)
+                val (context, stats) = withContext(Dispatchers.IO) {
+                    Assistant.context(ctx, data.calls, data.contacts) to CallStats.summaryForAi(ctx)
+                }
                 val raw = AiManager.generate(
-                    system = Assistant.chatSystem(context), prompt = q, use = AiUse.INTERACTIVE,
-                    history = history, maxTokens = 350,
+                    system = Assistant.CHAT_SYSTEM,
+                    prompt = Assistant.chatPrompt(context, stats, q, previous),
+                    use = AiUse.INTERACTIVE,
+                    maxTokens = 350,
+                    temperature = 0.3,
                     onPartial = { partial -> answer.text = Assistant.parse(partial, data.calls, data.contacts).text.ifBlank { "…" } },
                 )
                 val reply = Assistant.parse(raw, data.calls, data.contacts)

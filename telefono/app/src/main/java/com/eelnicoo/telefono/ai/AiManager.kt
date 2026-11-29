@@ -243,6 +243,7 @@ object AiManager {
         use: AiUse,
         history: List<Pair<String, String>> = emptyList(),
         maxTokens: Int = 400,
+        temperature: Double = 0.6,
         onPartial: ((String) -> Unit)? = null,
     ): String = withContext(dispatcher) {
         blocker(use)?.let { throw AiUnavailable(it) }
@@ -259,7 +260,7 @@ object AiManager {
                 ConversationConfig(
                     systemInstruction = Contents.of(system),
                     initialMessages = initial,
-                    samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = 0.6),
+                    samplerConfig = SamplerConfig(topK = 40, topP = 0.95, temperature = temperature),
                     maxOutputToken = maxTokens,
                     thinkingConfig = ThinkingConfig(enableThinking = false),
                 )

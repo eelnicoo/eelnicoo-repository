@@ -139,16 +139,36 @@ object Assistant {
         }
     }
 
-    fun chatSystem(context: String) = """
-Eres el asistente de llamadas de la app Teléfono. Funcionas dentro del móvil, sin internet.
-Respondes siempre en español, de tú, con frases cortas y sin rodeos.
-Solo sabes lo que aparece en los datos de abajo. Si algo no está, dilo; nunca te lo inventes.
-Si conviene llamar a alguien, añade al final [[LLAMAR:número]] con el número tal cual aparece en los datos.
-Si conviene mandar un SMS, añade [[SMS:número|texto del mensaje]].
-No llames ni envíes nada tú: solo propones, y el usuario pulsa el botón.
+    /** Instrucción corta: algunos modelos pequeños hacen poco caso a instrucciones largas de sistema. */
+    const val CHAT_SYSTEM = "Eres el asistente de llamadas de la app Teléfono. Funcionas dentro del móvil, sin internet. " +
+        "Respondes siempre en español, de tú, en una a tres frases. Usas solo los datos que te pasan; si algo no está en los datos, lo dices."
 
-$context
-""".trim()
+    /**
+     * La pregunta va en el mismo mensaje que los datos (más fiable con modelos
+     * pequeños que repartirlo entre sistema e historial). [previous] es la última
+     * pregunta y respuesta, para poder hacer preguntas de seguimiento.
+     */
+    fun chatPrompt(data: String, stats: String, question: String, previous: Pair<String, String>?) = buildString {
+        appendLine("DATOS DEL TELÉFONO")
+        appendLine(data.trim())
+        if (stats.isNotBlank()) {
+            appendLine()
+            appendLine("ESTADÍSTICAS YA CALCULADAS (son exactas, úsalas en vez de contar tú):")
+            appendLine(stats.trim())
+        }
+        if (previous != null) {
+            appendLine()
+            appendLine("Antes te preguntó: «${previous.first}» y respondiste: «${previous.second}».")
+        }
+        appendLine()
+        appendLine("PREGUNTA: $question")
+        appendLine()
+        append(
+            "Responde directamente a la PREGUNTA con los datos. No preguntes qué quiere hacer. " +
+                "Si conviene llamar a alguien, termina con [[LLAMAR:número]] usando el número exacto de los datos; " +
+                "si conviene un SMS, con [[SMS:número|texto]]."
+        )
+    }
 
     private val dialRe = Regex("\\[\\[?\\s*LLAMAR\\s*:\\s*([+0-9 ()\\-]{3,})\\s*]]?", RegexOption.IGNORE_CASE)
     private val smsRe = Regex("\\[\\[?\\s*SMS\\s*:\\s*([+0-9 ()\\-]{3,})\\s*\\|\\s*([^\\]]+)]]?", RegexOption.IGNORE_CASE)

@@ -59,7 +59,10 @@ object Phonebook {
         return if (digits.length > 9) digits.takeLast(9) else digits
     }
 
-    fun recentCalls(context: Context, limit: Int = 400): List<CallEntry> {
+    fun recentCalls(context: Context, limit: Int = 400): List<CallEntry> = callsSince(context, 0, limit)
+
+    /** Llamadas desde [sinceMs] (0 = todas), de la más nueva a la más vieja. */
+    fun callsSince(context: Context, sinceMs: Long, limit: Int = 20000): List<CallEntry> {
         if (!has(context, Manifest.permission.READ_CALL_LOG)) return emptyList()
         val out = ArrayList<CallEntry>()
         val proj = arrayOf(
@@ -70,7 +73,10 @@ object Phonebook {
             context.contentResolver.query(
                 CallLog.Calls.CONTENT_URI.buildUpon()
                     .appendQueryParameter(CallLog.Calls.LIMIT_PARAM_KEY, limit.toString()).build(),
-                proj, null, null, "${CallLog.Calls.DATE} DESC",
+                proj,
+                if (sinceMs > 0) "${CallLog.Calls.DATE} >= ?" else null,
+                if (sinceMs > 0) arrayOf(sinceMs.toString()) else null,
+                "${CallLog.Calls.DATE} DESC",
             )?.use { c ->
                 while (c.moveToNext()) {
                     out += CallEntry(
