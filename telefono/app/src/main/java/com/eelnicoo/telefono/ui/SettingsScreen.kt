@@ -74,6 +74,8 @@ import com.eelnicoo.telefono.ai.AiManager
 import com.eelnicoo.telefono.ai.ModelCatalog
 import com.eelnicoo.telefono.ai.ModelDownloads
 import com.eelnicoo.telefono.ai.ModelStore
+import com.eelnicoo.telefono.ai.ModelsProvider
+import com.eelnicoo.telefono.rec.CallRecorder
 import com.eelnicoo.telefono.ai.InstalledModel
 import com.eelnicoo.telefono.ring.ToneRhythms
 import androidx.compose.runtime.LaunchedEffect
@@ -133,6 +135,11 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
         onDispose { previewPlayer?.release(); vibPreview?.stop(); Ringer.stopPreview(ctx) }
     }
 
+    var addNever by remember { mutableStateOf(false) }
+    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) prefs.recordCalls = true
+    }
+    val a11yOn = remember(activity.resumeTick.intValue) { CallRecorder.accessibilityEnabled(ctx) }
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         activity.resumeTick.intValue++
     }
@@ -359,6 +366,95 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                 }
             }
 
+            // --- Grabación ---
+            item { Header("Grabación de llamadas") }
+            item {
+                Group {
+                    Toggle(
+                        "Grabar llamadas",
+                        "Se guardan en el móvil y la IA puede escucharlas, resumirlas y contestarte preguntas",
+                        prefs.recordCalls,
+                    ) { on ->
+                        if (on && !CallRecorder.canRecord(ctx)) micLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                        else prefs.recordCalls = on
+                    }
+                    if (prefs.recordCalls) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                if (a11yOn) Icons.Filled.CheckCircle else Icons.Filled.Warning, null,
+                                tint = if (a11yOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                if (a11yOn) "Servicio de accesibilidad activado: Android deja grabar durante las llamadas."
+                                else "Falta activar el servicio de accesibilidad «Teléfono · grabar llamadas». Sin él, Android graba silencio.",
+                                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (!a11yOn) {
+                            TextButton(onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }) {
+                                Text("Abrir Accesibilidad")
+                            }
+                            Text(
+                                "Si sale atenuado y no te deja: Ajustes › Apps › Teléfono › ⋮ (arriba a la derecha) › «Permitir ajustes restringidos», y vuelve a probar.",
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                        Text("Grabar automáticamente", style = MaterialTheme.typography.titleMedium)
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                            listOf("nunca" to "Nunca", "desconocidos" to "Desconocidos", "todas" to "Todas").forEachIndexed { i, (id, label) ->
+                                SegmentedButton(
+                                    selected = prefs.autoRecord == id, onClick = { prefs.autoRecord = id },
+                                    shape = SegmentedButtonDefaults.itemShape(i, 3),
+                                ) { Text(label) }
+                            }
+                        }
+                        Text(
+                            "En cualquier llamada puedes darle tú a «Grabar» en la pantalla de llamada.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                        Text("Contactos que nunca se graban solos", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "A estos solo se les graba si le das tú a «Grabar» durante la llamada.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        prefs.neverRecord.forEach { (number, name) ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(name, style = MaterialTheme.typography.bodyLarge)
+                                    Text(Phonebook.format(number), style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = { prefs.neverRecord = prefs.neverRecord.filterNot { it.first == number } }) {
+                                    Icon(Icons.Filled.Close, "Quitar")
+                                }
+                            }
+                        }
+                        TextButton(onClick = { addNever = true }) {
+                            Icon(Icons.Filled.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Añadir contacto")
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                        Toggle(
+                            "Altavoz al grabar",
+                            "Android solo deja grabar el micrófono: con el altavoz puesto se graba también a la otra persona",
+                            prefs.speakerWhenRecording,
+                        ) { prefs.speakerWhenRecording = it }
+                        Toggle(
+                            "Que la IA las escuche al cargar el móvil",
+                            "Transcribe y resume cada grabación cuando cargues (necesita Gemma 4 E2B)",
+                            prefs.autoAnalyzeRecordings,
+                        ) { prefs.autoAnalyzeRecordings = it }
+                    }
+                    OutlinedButton(onClick = { ModelsProvider.open(ctx, ModelsProvider.RECORDINGS) }) {
+                        Icon(Icons.Filled.Folder, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
+                        Text("Abrir «Grabaciones de llamadas» en Archivos")
+                    }
+                }
+            }
+
             // --- IA ---
             item { Header("IA local") }
             item {
@@ -530,6 +626,7 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
     }
 
     if (editReplies) RepliesDialog(prefs) { editReplies = false }
+    if (addNever) NeverRecordDialog(prefs) { addNever = false }
     confirmDelete?.let { m ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
@@ -555,6 +652,46 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
             onClose = { Ringer.stopPreview(ctx); pickFor = null },
         )
     }
+}
+
+@Composable
+private fun NeverRecordDialog(prefs: Prefs, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var query by remember { mutableStateOf("") }
+    var contacts by remember { mutableStateOf<List<com.eelnicoo.telefono.data.Contact>>(emptyList()) }
+    LaunchedEffect(Unit) { contacts = withContext(Dispatchers.IO) { Phonebook.contacts(ctx) } }
+    val shown = remember(query, contacts) {
+        val q = query.trim().lowercase()
+        contacts.filter { q.isEmpty() || it.name.lowercase().contains(q) }.take(80)
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Nunca grabar solos") },
+        text = {
+            Column {
+                OutlinedTextField(query, { query = it }, placeholder = { Text("Buscar contacto") }, singleLine = true)
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.height(320.dp)) {
+                    items(shown.size) { i ->
+                        val c = shown[i]
+                        val already = prefs.neverRecord.any { p -> c.numbers.any { Phonebook.key(it) == Phonebook.key(p.first) } }
+                        Row(
+                            Modifier.fillMaxWidth().clickable(enabled = !already) {
+                                prefs.neverRecord = prefs.neverRecord + c.numbers.map { it to c.name }
+                                onClose()
+                            }.padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Avatar(c.name, c.photoUri, 32.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text(c.name + if (already) "  ✓" else "", Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Cerrar") } },
+    )
 }
 
 @Composable

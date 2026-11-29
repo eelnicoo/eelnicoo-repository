@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Teléfono</string>
+    <string name="a11y_label">Teléfono · grabar llamadas</string>
+    <string name="a11y_desc">Permite que Teléfono grabe el micrófono durante las llamadas (Android solo se lo deja a las apps con este servicio). No lee la pantalla, ni lo que escribes, ni hace nada más.</string>
 </resources>

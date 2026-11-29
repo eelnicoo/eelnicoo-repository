@@ -166,8 +166,8 @@ object ToneRhythms {
         return Rhythm(durationMs, onsets, strengths)
     }
 
-    /** Decodifica el audio a muestras mono (como mucho [MAX_SECONDS]). */
-    private fun decodeMono(ctx: Context, uri: Uri): Pair<FloatArray, Int>? {
+    /** Decodifica el audio a muestras mono (como mucho [maxSeconds]). También lo usan las grabaciones. */
+    fun decodeMono(ctx: Context, uri: Uri, maxSeconds: Int = MAX_SECONDS): Pair<FloatArray, Int>? {
         val ex = MediaExtractor()
         try {
             ex.setDataSource(ctx, uri, null)
@@ -187,7 +187,7 @@ object ToneRhythms {
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
-            val limit = rate * MAX_SECONDS
+            val limit = rate * maxSeconds
             try {
                 while (!outputDone && total < limit) {
                     if (!inputDone) {

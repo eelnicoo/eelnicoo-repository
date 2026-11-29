@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- El tono se usa por su id (android.resource://...), así que hay que decirle al compresor que no lo quite. -->
 <resources xmlns:tools="http://schemas.android.com/tools"
-    tools:keep="@raw/marimba_telefono,@drawable/ic_person,@drawable/ic_stat_call,@drawable/ic_stat_note" />
+    tools:keep="@raw/marimba_telefono,@drawable/ic_person,@drawable/ic_stat_call,@drawable/ic_stat_note,@drawable/ic_stat_rec" />

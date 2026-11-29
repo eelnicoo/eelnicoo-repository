@@ -21,6 +21,7 @@ import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.ModelInfo
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import kotlinx.coroutines.CoroutineScope
@@ -133,11 +134,25 @@ object AiManager {
         else -> Backend.CPU()
     }
 
-    private fun loadEngine() {
+    private var engineAudio = false
+    private var audioSupportCache: Pair<String, Boolean>? = null
+
+    /** ¿El modelo puesto entiende audio? (Gemma 4 E2B/E4B sí; los Qwen no.) */
+    fun modelSupportsAudio(): Boolean {
+        val f = modelFile() ?: return false
+        audioSupportCache?.let { (path, v) -> if (path == f.absolutePath) return v }
+        val v = runCatching { ModelInfo.from(f.absolutePath).use { it.inputModalities().audio } }.getOrDefault(false)
+        audioSupportCache = f.absolutePath to v
+        return v
+    }
+
+    private fun loadEngine(needAudio: Boolean = false) {
         val file = modelFile() ?: throw AiUnavailable("No hay ningún modelo importado")
         val wanted = Prefs.get(app).aiBackend
-        if (engine != null && engineBackend == wanted) return
+        if (needAudio && !modelSupportsAudio()) throw AiUnavailable("Este modelo no entiende audio: usa Gemma 4 E2B")
+        if (engine != null && engineBackend == wanted && (!needAudio || engineAudio)) return
         closeEngine()
+        pendingAudio = needAudio
         _state.value = AiState(AiStatus.LOADING, "Cargando ${file.name}…")
         val t0 = SystemClock.elapsedRealtime()
         val e = try {
@@ -157,12 +172,16 @@ object AiManager {
         Log.i(TAG, "Modelo cargado en $ms ms")
     }
 
+    private var pendingAudio = false
+
     private fun createEngine(file: File, backend: String): Engine {
         engineBackend = null
+        engineAudio = pendingAudio
         val cfg = EngineConfig(
             modelPath = file.absolutePath,
             backend = backendFor(backend),
-            maxNumTokens = 3072,
+            audioBackend = if (pendingAudio) Backend.CPU() else null,
+            maxNumTokens = 4096,
             cacheDir = app.cacheDir.absolutePath,
         )
         return Engine(cfg).also { it.initialize() }
@@ -173,6 +192,7 @@ object AiManager {
         engine?.let { runCatching { it.close() } }
         engine = null
         engineBackend = null
+        engineAudio = false
         Runtime.getRuntime().gc()
     }
 
@@ -244,12 +264,16 @@ object AiManager {
         history: List<Pair<String, String>> = emptyList(),
         maxTokens: Int = 400,
         temperature: Double = 0.6,
+        /** Audio WAV (16 kHz, mono) que el modelo debe escuchar junto al [prompt]. */
+        audio: ByteArray? = null,
         onPartial: ((String) -> Unit)? = null,
     ): String = withContext(dispatcher) {
         blocker(use)?.let { throw AiUnavailable(it) }
         mutex.withLock {
             try {
-                loadEngine()
+                loadEngine(needAudio = audio != null)
+            } catch (u: AiUnavailable) {
+                throw u
             } catch (t: Throwable) {
                 fail(t); throw AiUnavailable("No se pudo cargar el modelo: ${t.message}")
             }
@@ -268,7 +292,10 @@ object AiManager {
             current = conv
             var acc = ""
             try {
-                conv.sendMessageAsync(prompt).collect { msg ->
+                val flow = if (audio != null) {
+                    conv.sendMessageAsync(Message.user(Contents.of(Content.AudioBytes(audio), Content.Text(prompt))))
+                } else conv.sendMessageAsync(prompt)
+                flow.collect { msg ->
                     val chunk = msg.text()
                     acc = if (acc.isNotEmpty() && chunk.startsWith(acc)) chunk else acc + chunk
                     onPartial?.invoke(clean(acc))

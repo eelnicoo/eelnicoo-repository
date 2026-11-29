@@ -21,6 +21,13 @@ App de llamadas para Android (pensada para un Pixel 10 con GrapheneOS), con una 
   - Notas después de llamar: al colgar sale una notificación para escribir una nota desde ella misma, y la IA la resume y saca la tarea pendiente.
   - Tarjeta «Pendiente de devolver» en Recientes, con un resumen que la IA prepara mientras el móvil carga.
 
+## Grabación de llamadas
+
+- **Qué se graba:** Android no deja a una app normal grabar el audio de la llamada en sí (`VOICE_CALL` / `VOICE_DOWNLINK` necesitan `CAPTURE_AUDIO_OUTPUT`, que solo tienen las apps del sistema). Lo que sí permite es grabar el **micrófono** durante la llamada si la app tiene un **servicio de accesibilidad** activo (`rec/CallRecorder.kt`, `RecorderAccessibilityService`, que no lee nada). Tu voz se graba siempre. La de la otra persona, solo con el altavoz puesto: hay una opción «Altavoz al grabar».
+- **Cuándo:** a mano con el botón «Grabar» de la pantalla de llamada, o automáticamente (nunca / desconocidos / todas). Hay una lista de contactos que nunca se graban solos.
+- **Dónde:** `Android/media/com.eelnicoo.telefono/Grabaciones`, en AAC/M4A de 16 kHz (Android no trae codificador MP3), con `.nomedia`. En Archivos sale como «Grabaciones de llamadas».
+- **IA:** Gemma 4 E2B entiende audio. `rec/RecordingAnalyzer.kt` pasa la grabación a WAV de 16 kHz en trozos de 30 s, la transcribe, saca resumen, temas, acuerdos y tono, y contesta preguntas sobre ella. Se puede hacer a mano o solo con el móvil cargando. Analiza como mucho 20 minutos por grabación.
+
 ## Cuándo se carga la IA
 
 | Se carga | Se descarga |

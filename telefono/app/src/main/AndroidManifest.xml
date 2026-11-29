@@ -18,6 +18,9 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Grabar llamadas (micrófono) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
@@ -104,7 +107,25 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
-        <!-- «Modelos de IA» en la app Archivos, para ver y borrar los modelos -->
+        <!-- Grabación de llamadas -->
+        <service
+            android:name=".rec.RecordingService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <!-- Android solo deja grabar el micrófono durante una llamada a las apps con un servicio de
+             accesibilidad activo. Este no lee la pantalla ni lo que escribes. -->
+        <service
+            android:name=".rec.RecorderAccessibilityService"
+            android:exported="false"
+            android:label="@string/a11y_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/recorder_accessibility" />
+        </service>
+
+        <!-- «Modelos de IA» y «Grabaciones de llamadas» en la app Archivos -->
         <provider
             android:name=".ai.ModelsProvider"
             android:authorities="com.eelnicoo.telefono.modelos"

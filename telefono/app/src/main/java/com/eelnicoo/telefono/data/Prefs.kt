@@ -85,6 +85,35 @@ class Prefs private constructor(context: Context) {
         }
         set(v) { sp.edit().putString("quick_replies", JSONArray(v).toString()).apply(); bump() }
 
+    // --- Grabación de llamadas ---
+    var recordCalls: Boolean
+        get() = bool("record_calls", false)
+        set(v) = setBool("record_calls", v)
+
+    /** "nunca" (solo a mano), "desconocidos" o "todas". */
+    var autoRecord: String
+        get() = sp.getString("auto_record", "desconocidos")!!
+        set(v) { sp.edit().putString("auto_record", v).apply(); bump() }
+
+    var speakerWhenRecording: Boolean
+        get() = bool("rec_speaker", false)
+        set(v) = setBool("rec_speaker", v)
+
+    var autoAnalyzeRecordings: Boolean
+        get() = bool("rec_auto_analyze", true)
+        set(v) = setBool("rec_auto_analyze", v)
+
+    /** Contactos que nunca se graban solos (solo si le das tú). Pares número → nombre. */
+    var neverRecord: List<Pair<String, String>>
+        get() = runCatching {
+            val arr = JSONArray(sp.getString("never_record", "[]"))
+            List(arr.length()) { arr.getJSONArray(it).let { p -> p.getString(0) to p.getString(1) } }
+        }.getOrDefault(emptyList())
+        set(v) {
+            val arr = JSONArray(); v.forEach { (n, name) -> arr.put(JSONArray().put(n).put(name)) }
+            sp.edit().putString("never_record", arr.toString()).apply(); bump()
+        }
+
     // --- IA local ---
     var modelPath: String?
         get() = sp.getString("model_path", null)

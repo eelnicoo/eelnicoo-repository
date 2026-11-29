@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.CallEnd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material3.AlertDialog
@@ -71,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eelnicoo.telefono.ai.AiJobs
+import com.eelnicoo.telefono.rec.CallRecorder
 import com.eelnicoo.telefono.data.Notes
 import com.eelnicoo.telefono.data.Phonebook
 import com.eelnicoo.telefono.data.Prefs
@@ -203,6 +205,29 @@ private fun CallScreen(onFinished: () -> Unit, onProximity: (Boolean) -> Unit) {
             Text(status, color = Color.White.copy(alpha = 0.65f), fontSize = 17.sp)
             if (primary?.name != null && primary.number.isNotBlank()) {
                 Text(Phonebook.format(primary.number), color = Color.White.copy(alpha = 0.45f), fontSize = 14.sp)
+            }
+            val rec by CallRecorder.active.collectAsState()
+            val silenced by CallRecorder.silenced.collectAsState()
+            rec?.let { r ->
+                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(Palette.Red))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "Grabando " + formatTimer((now - r.startedAt).coerceAtLeast(0) / 1000) + if (r.auto) " (automática)" else "",
+                        color = Color.White, fontSize = 14.sp,
+                    )
+                }
+                val speakerOn = audio?.route == CallAudioState.ROUTE_SPEAKER
+                val hint = when {
+                    silenced -> "Android está silenciando la grabación: activa el servicio de accesibilidad de Teléfono en Ajustes."
+                    !speakerOn -> "Solo se graba tu voz. Pon el altavoz para que se grabe también la otra persona."
+                    else -> null
+                }
+                hint?.let {
+                    Text(it, color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 4.dp, start = 12.dp, end = 12.dp))
+                }
             }
 
             // Otra llamada en espera
@@ -370,14 +395,36 @@ private fun ActiveControls(audio: CallAudioState?, call: UiCall, onKeypad: () ->
             CircleAction(Icons.AutoMirrored.Filled.VolumeUp, "Altavoz", active = speaker) { CallManager.setSpeaker(!speaker) }
         }
         Spacer(Modifier.height(22.dp))
+        val ctx = LocalContext.current
+        val recording by CallRecorder.active.collectAsState()
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             CircleAction(Icons.Filled.Pause, if (held) "Reanudar" else "En espera", active = held, enabled = call.canHold) {
                 CallManager.toggleHold(call.call)
             }
-            CircleAction(Icons.Filled.Bluetooth, "Bluetooth", active = bt, enabled = hasBt) {
-                CallManager.setRoute(if (bt) CallAudioState.ROUTE_WIRED_OR_EARPIECE else CallAudioState.ROUTE_BLUETOOTH)
+            CircleAction(
+                Icons.Filled.FiberManualRecord, if (recording != null) "Parar" else "Grabar",
+                active = recording != null,
+                enabled = CallRecorder.canRecord(ctx),
+                background = if (recording != null) Palette.Red else null,
+            ) {
+                if (recording != null) CallRecorder.stop(ctx)
+                else CallRecorder.start(ctx, call.number, call.name, call.isIncoming, auto = false)
             }
             CircleAction(Icons.Filled.EditNote, "Nota", onClick = onNote)
+        }
+        if (hasBt) {
+            Spacer(Modifier.height(14.dp))
+            Row(
+                Modifier.clip(RoundedCornerShape(50)).background(if (bt) Color.White else Color.White.copy(alpha = 0.14f))
+                    .clickable {
+                        CallManager.setRoute(if (bt) CallAudioState.ROUTE_WIRED_OR_EARPIECE else CallAudioState.ROUTE_BLUETOOTH)
+                    }.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Bluetooth, null, tint = if (bt) Color.Black else Color.White, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Bluetooth", color = if (bt) Color.Black else Color.White, fontSize = 14.sp)
+            }
         }
         Spacer(Modifier.height(36.dp))
         CircleAction(Icons.Filled.CallEnd, "", size = 78.dp, background = Palette.Red) { CallManager.hangup(call.call) }

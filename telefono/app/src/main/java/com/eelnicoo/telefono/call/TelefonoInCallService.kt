@@ -12,6 +12,7 @@ import com.eelnicoo.telefono.ai.AiManager
 import com.eelnicoo.telefono.data.Phonebook
 import com.eelnicoo.telefono.data.Prefs
 import com.eelnicoo.telefono.ring.Ringer
+import com.eelnicoo.telefono.rec.CallRecorder
 
 /**
  * El corazón de la app como teléfono predeterminado: Android le pasa aquí
@@ -33,6 +34,7 @@ class TelefonoInCallService : InCallService() {
     }
 
     override fun onDestroy() {
+        CallRecorder.stop(this)
         ringer.stop()
         CallManager.service = null
         CallManager.publish(emptyList(), emptyMap())
@@ -50,7 +52,7 @@ class TelefonoInCallService : InCallService() {
 
         val cb = object : Call.Callback() {
             override fun onStateChanged(c: Call, state: Int) {
-                if (state == Call.STATE_ACTIVE) answered += c
+                if (state == Call.STATE_ACTIVE && answered.add(c)) maybeAutoRecord(c)
                 refresh()
             }
             override fun onDetailsChanged(c: Call, details: Call.Details) = refresh()
@@ -85,6 +87,7 @@ class TelefonoInCallService : InCallService() {
         }
         refresh()
         if (calls.isEmpty()) {
+            CallRecorder.stop(this)
             lastNotification = null
             CallNotifications.cancelCall(this)
             AiManager.onCallsEnded(applicationContext)
@@ -105,6 +108,16 @@ class TelefonoInCallService : InCallService() {
     }
 
     fun silenceRinging() = ringer.silence()
+
+    /** Grabación automática según los ajustes (desconocidos / todas, menos los contactos excluidos). */
+    private fun maybeAutoRecord(c: Call) {
+        if (CallRecorder.active.value != null) return
+        val number = c.details.handle?.schemeSpecificPart.orEmpty()
+        val isContact = names[c] != null || Phonebook.isContact(this, number)
+        if (CallRecorder.shouldAutoRecord(this, number, isContact)) {
+            CallRecorder.start(this, number, names[c], c.details.callDirection == Call.Details.DIRECTION_INCOMING, auto = true)
+        }
+    }
 
     private fun refresh() {
         CallManager.publish(calls, names)

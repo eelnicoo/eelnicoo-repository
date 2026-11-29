@@ -97,11 +97,15 @@ fun AssistantScreen(data: PhoneData, onSettings: () -> Unit) {
         }
         AiStatusChip()
         SingleChoiceSegmentedButtonRow(Modifier.padding(horizontal = 20.dp, vertical = 6.dp).fillMaxWidth()) {
-            listOf("Chat", "Notas").forEachIndexed { i, label ->
-                SegmentedButton(selected = tab == i, onClick = { tab = i }, shape = SegmentedButtonDefaults.itemShape(i, 2)) { Text(label) }
+            listOf("Chat", "Notas", "Grabaciones").forEachIndexed { i, label ->
+                SegmentedButton(selected = tab == i, onClick = { tab = i }, shape = SegmentedButtonDefaults.itemShape(i, 3)) { Text(label) }
             }
         }
-        if (tab == 0) ChatPane(data, onSettings) else NotesPane()
+        when (tab) {
+            0 -> ChatPane(data, onSettings)
+            1 -> NotesPane()
+            else -> RecordingsPane(onSettings)
+        }
     }
 }
 
