@@ -104,6 +104,18 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <!-- «Modelos de IA» en la app Archivos, para ver y borrar los modelos -->
+        <provider
+            android:name=".ai.ModelsProvider"
+            android:authorities="com.eelnicoo.telefono.modelos"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
+        </provider>
+
         <receiver android:name=".call.CallActionReceiver" android:exported="false" />
         <receiver android:name=".call.NoteReceiver" android:exported="false" />
     </application>

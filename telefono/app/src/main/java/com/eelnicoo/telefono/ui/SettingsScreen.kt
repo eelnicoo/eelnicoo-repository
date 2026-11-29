@@ -436,7 +436,8 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                     }
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Carpeta: ${ModelStore.folderLabel(ctx)}",
+                        "En la app Archivos salen como «Modelos de IA» (en el menú lateral, como Descargas). " +
+                            "Desde ahí se pueden ver y borrar. Carpeta: ${ModelStore.folderLabel(ctx)}",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     OutlinedButton(onClick = {
@@ -444,7 +445,7 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                             android.widget.Toast.makeText(ctx, "No se pudo abrir Archivos", android.widget.Toast.LENGTH_SHORT).show()
                         }
                     }) {
-                        Icon(Icons.Filled.Folder, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Abrir la carpeta en Archivos")
+                        Icon(Icons.Filled.Folder, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Abrir «Modelos de IA» en Archivos")
                     }
                     HorizontalDivider(Modifier.padding(vertical = 10.dp))
                     Text("Motor", style = MaterialTheme.typography.titleMedium)

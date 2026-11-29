@@ -27,7 +27,7 @@ object VibrationPatterns {
      * La vibración del vídeo de referencia de un iPhone, medida sobre el audio
      * (cada pulso se oye en la grabación). Ciclo de 5,2 s:
      * golpe fuerte · 7 pulsos · zumbido que crece y decrece · 7 pulsos ·
-     * zumbido medio · 5 pulsos · zumbido largo y suave · silencio.
+     * zumbido medio · 5 pulsos · zumbido largo que se va apagando · silencio.
      * Los pulsos van cada ~110 ms y alternan fuerte y flojo, como en el original.
      */
     private fun iphone(): Pattern {
@@ -36,6 +36,17 @@ object VibrationPatterns {
         var now = 0L
         fun at(start: Long) { if (start > now) { t += start - now; a += 0; now = start } }
         fun hit(start: Long, dur: Long, amp: Int) { at(start); t += dur; a += amp; now += dur }
+        fun fade(start: Long, dur: Long, from: Int, to: Int) {
+            at(start)
+            val steps = (dur / 25).toInt()
+            for (i in 0 until steps) {
+                val x = i / (steps - 1f)
+                // curva suave: baja rápido al principio y se queda en un hilo al final
+                val k = (1f - x) * (1f - x)
+                t += 25L; a += (to + (from - to) * k).toInt()
+            }
+            now += steps * 25L
+        }
         fun swell(start: Long, dur: Long, low: Int, high: Int) {
             at(start)
             val steps = (dur / 25).toInt()
@@ -55,7 +66,8 @@ object VibrationPatterns {
         hit(2220, 30, 190); hit(2250, 240, 135)
         listOf(2565L to 215, 2680L to 140, 2795L to 210, 2900L to 135, 3010L to 205)
             .forEach { (s, amp) -> hit(s, if (amp >= 200) 38 else 28, amp) }
-        hit(3125, 30, 200); hit(3155, 625, 125)
+        // Último zumbido largo: empieza fuerte y se va apagando (de más a menos).
+        fade(3125, 655, 255, 25)
         at(IPHONE_CYCLE_MS)
         return Pattern(
             "iphone", "iPhone (la de tu vídeo)",

@@ -66,13 +66,17 @@ object ModelStore {
         val wasActive = prefs.modelPath == file.absolutePath
         if (wasActive) AiManager.unloadNow()
         file.delete()
+        runCatching { ModelsProvider.notifyChanged(ctx) }
         if (wasActive) {
             val next = installed(ctx).firstOrNull()
             if (next != null) activate(ctx, next.file) else { prefs.modelPath = null; prefs.modelName = null; AiManager.onModelChanged() }
         }
     }
 
-    fun deletePartials(ctx: Context) = partials(ctx).forEach { it.delete() }
+    fun deletePartials(ctx: Context) {
+        partials(ctx).forEach { it.delete() }
+        runCatching { ModelsProvider.notifyChanged(ctx) }
+    }
 
     /** Si el modelo activo se ha borrado desde fuera (Archivos), se olvida o se usa otro. */
     fun reconcile(ctx: Context) {
@@ -84,8 +88,9 @@ object ModelStore {
         }
     }
 
-    /** Abre la carpeta de modelos en la app Archivos. */
+    /** Abre los modelos en la app Archivos («Modelos de IA»); si no, la carpeta tal cual. */
     fun openFolder(ctx: Context): Boolean {
+        if (ModelsProvider.open(ctx)) return true
         val base = dir(ctx)
         val rel = base.absolutePath.substringAfter("/storage/emulated/0/", "")
         if (rel.isEmpty()) return false

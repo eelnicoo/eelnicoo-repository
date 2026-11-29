@@ -108,6 +108,7 @@ class ModelDownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWor
             if (dest.exists()) dest.delete()
             if (!part.renameTo(dest)) throw IOException("No se pudo guardar el modelo")
             ModelStore.activate(applicationContext, dest)
+            runCatching { ModelsProvider.notifyChanged(applicationContext) }
             notifyDone(model)
             Result.success()
         } catch (e: IOException) {
