@@ -74,6 +74,13 @@ import com.eelnicoo.telefono.ai.AiManager
 import com.eelnicoo.telefono.ai.ModelCatalog
 import com.eelnicoo.telefono.ai.ModelDownloads
 import com.eelnicoo.telefono.ai.ModelStore
+import com.eelnicoo.telefono.ai.InstalledModel
+import com.eelnicoo.telefono.ring.ToneRhythms
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Folder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.eelnicoo.telefono.data.Phonebook
@@ -92,13 +99,38 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
     var previewPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var editReplies by remember { mutableStateOf(false) }
     var pickFor by remember { mutableStateOf<String?>(null) }
-    var vibPreview by remember { mutableStateOf<MediaPlayer?>(null) }
     var blocked by remember { mutableStateOf(Phonebook.blockedNumbers(ctx)) }
     val downloads by remember { WorkManager.getInstance(ctx).getWorkInfosForUniqueWorkFlow(ModelDownloads.WORK) }
         .collectAsState(initial = emptyList())
+    var vibPreview by remember { mutableStateOf<Ringer.Companion.Preview?>(null) }
+    var toneInfo by remember { mutableStateOf<String?>(null) }
+    var models by remember { mutableStateOf(ModelStore.installed(ctx)) }
+    var confirmDelete by remember { mutableStateOf<InstalledModel?>(null) }
+    var partials by remember { mutableStateOf(ModelStore.partials(ctx)) }
+    val ringtoneUriPref = prefs.ringtoneUri
+
+    // Analiza el tono elegido (para la vibración sincronizada) cada vez que cambia.
+    LaunchedEffect(ringtoneUriPref) {
+        toneInfo = "Analizando el tono…"
+        val r = withContext(Dispatchers.IO) { ToneRhythms.analyze(ctx, Ringer.resolveRingtone(ctx, ringtoneUriPref)) }
+        toneInfo = if (r == null || r.onsetsMs.isEmpty()) "No se han podido sacar las notas de este tono: vibrará la del vídeo."
+        else "Sigue a «${prefs.ringtoneName}»: ${r.onsetsMs.size} notas en ${"%.1f".format(r.durationMs / 1000f)} s."
+    }
+    // Al volver (por si se borró algún modelo desde Archivos)
+    LaunchedEffect(activity.resumeTick.intValue) {
+        ModelStore.reconcile(ctx); models = ModelStore.installed(ctx); partials = ModelStore.partials(ctx)
+    }
+    LaunchedEffect(downloads.firstOrNull()?.state) { models = ModelStore.installed(ctx); partials = ModelStore.partials(ctx) }
+
+    fun testVibration(id: String, withTone: Boolean) {
+        vibPreview?.stop()
+        scope.launch {
+            vibPreview = withContext(Dispatchers.IO) { Ringer.preview(ctx, id, prefs.vibrationIntensity, withTone) }
+        }
+    }
 
     DisposableEffect(Unit) {
-        onDispose { previewPlayer?.release(); vibPreview?.release(); Ringer.stopPreview(ctx) }
+        onDispose { previewPlayer?.release(); vibPreview?.stop(); Ringer.stopPreview(ctx) }
     }
 
     val roleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -236,27 +268,21 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                     )
                     Spacer(Modifier.height(8.dp))
                     ModeRow(
-                        "En modo sonido", VibrationPatterns.byId(prefs.vibrationPatternRing, VibrationPatterns.IPHONE_TONE).name,
+                        "En modo sonido", VibrationPatterns.byId(prefs.vibrationPatternRing, VibrationPatterns.TONE).name,
                         onChange = { pickFor = "ring" },
-                        onTest = {
-                            vibPreview?.release()
-                            vibPreview = Ringer.preview(ctx, prefs.vibrationPatternRing, prefs.vibrationIntensity, withTone = true)
-                        },
+                        onTest = { testVibration(prefs.vibrationPatternRing, withTone = true) },
                         testLabel = "Probar con tono",
                     )
                     ModeRow(
                         "En modo vibración", VibrationPatterns.byId(prefs.vibrationPatternSilent).name,
                         onChange = { pickFor = "silent" },
-                        onTest = { Ringer.preview(ctx, prefs.vibrationPatternSilent, prefs.vibrationIntensity) },
+                        onTest = { testVibration(prefs.vibrationPatternSilent, withTone = false) },
                         testLabel = "Probar",
                     )
-                    if (VibrationPatterns.byId(prefs.vibrationPatternRing).syncWithTone && prefs.vibrationPatternRing == "iphone_tono" &&
-                        prefs.ringtoneUri == null
-                    ) {
-                        Text(
-                            "Para que la vibración del modo sonido cuadre nota a nota, elige como tono tu audio de iPhone (Tono › «Archivo…»).",
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
-                        )
+                    if (VibrationPatterns.byId(prefs.vibrationPatternRing).id == VibrationPatterns.TONE_ID) {
+                        toneInfo?.let {
+                            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                        }
                     }
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     Text("Intensidad: ${prefs.vibrationIntensity} %", style = MaterialTheme.typography.titleMedium)
@@ -265,7 +291,7 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                         value = slider, onValueChange = { slider = it },
                         onValueChangeFinished = {
                             prefs.vibrationIntensity = slider.toInt()
-                            Ringer.preview(ctx, prefs.vibrationPatternSilent, prefs.vibrationIntensity)
+                            testVibration(prefs.vibrationPatternSilent, withTone = false)
                         },
                         valueRange = 10f..100f, steps = 8,
                     )
@@ -379,7 +405,46 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                         TextButton(enabled = importing == null && download == null, onClick = { modelPicker.launch(arrayOf("*/*")) }) {
                             Text("Importar archivo .litertlm")
                         }
-                        if (name != null) TextButton(onClick = { ModelStore.remove(ctx) }) { Text("Quitar modelo") }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                    Text("Modelos instalados", style = MaterialTheme.typography.titleMedium)
+                    if (models.isEmpty()) {
+                        Text("Ninguno todavía.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    models.forEach { m ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(m.title, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    (if (m.active) "En uso · " else "") + m.sizeLabel + " · " + m.file.name,
+                                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                            if (!m.active) TextButton(onClick = { ModelStore.activate(ctx, m.file); models = ModelStore.installed(ctx) }) { Text("Usar") }
+                            IconButton(onClick = { confirmDelete = m }) { Icon(Icons.Filled.Delete, "Borrar", tint = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                    if (partials.isNotEmpty()) {
+                        val mb = partials.sumOf { it.length() } / (1024 * 1024)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Descargas a medias: $mb MB", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                            TextButton(enabled = downloads.none { !it.state.isFinished }, onClick = {
+                                ModelStore.deletePartials(ctx); partials = ModelStore.partials(ctx)
+                            }) { Text("Borrar") }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Carpeta: ${ModelStore.folderLabel(ctx)}",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(onClick = {
+                        if (!ModelStore.openFolder(ctx)) {
+                            android.widget.Toast.makeText(ctx, "No se pudo abrir Archivos", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }) {
+                        Icon(Icons.Filled.Folder, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Abrir la carpeta en Archivos")
                     }
                     HorizontalDivider(Modifier.padding(vertical = 10.dp))
                     Text("Motor", style = MaterialTheme.typography.titleMedium)
@@ -447,11 +512,24 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
     }
 
     if (editReplies) RepliesDialog(prefs) { editReplies = false }
+    confirmDelete?.let { m ->
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text("¿Borrar ${m.title}?") },
+            text = { Text("Se libera ${m.sizeLabel}. Si quieres volver a usarlo, habrá que descargarlo otra vez.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    ModelStore.delete(ctx, m.file); models = ModelStore.installed(ctx); confirmDelete = null
+                }) { Text("Borrar", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancelar") } },
+        )
+    }
     pickFor?.let { mode ->
         PatternDialog(
             title = if (mode == "ring") "Vibración en modo sonido" else "Vibración en modo vibración",
             selected = if (mode == "ring") prefs.vibrationPatternRing else prefs.vibrationPatternSilent,
-            onTest = { id -> Ringer.preview(ctx, id, prefs.vibrationIntensity) },
+            onTest = { id -> testVibration(id, withTone = false) },
             onPick = { id ->
                 if (mode == "ring") prefs.vibrationPatternRing = id else prefs.vibrationPatternSilent = id
                 pickFor = null

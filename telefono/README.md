@@ -7,9 +7,9 @@ App de llamadas para Android (pensada para un Pixel 10 con GrapheneOS), con una 
 - **Sustituye a la app de teléfono**: teclado, recientes, contactos y pantalla de llamada propia (entrante, en curso, en espera, teclado DTMF, altavoz, Bluetooth, silencio). Todo en negro AMOLED.
 - **Timbre propio**: la app declara `IN_CALL_SERVICE_RINGING`, así que el tono y la vibración los pone ella y no el sistema.
   - **Dos vibraciones distintas**, una por modo, que se eligen por separado:
-    - **Modo sonido → «iPhone con tono (sincronizada)»**: un pulso en cada una de las 27 notas del tono de iPhone (sacadas de un audio de referencia de 5,46 s), más fuerte en los acentos y con un final que se apaga. Mientras suena, la vibración se reinicia cada vez que el tono vuelve a empezar, para que no se descuadre.
+    - **Modo sonido → «Sincronizada con el tono»**: la app analiza el tono que tengas puesto (lo decodifica en el móvil y busca dónde empieza cada nota, `ring/ToneRhythm.kt`) y da un pulso por nota, más fuerte en los acentos. Cada pulso se lanza mirando la posición real de reproducción del audio (`MediaPlayer.getTimestamp`, que incluye el retraso de salida del altavoz), así que no se adelanta ni se descuadra con las vueltas. Funciona con cualquier tono: la marimba, uno del sistema o tu propio archivo.
     - **Modo vibración → «iPhone (la de tu vídeo)»**: medida de un vídeo de referencia. Es un ciclo de 5,2 s: golpe fuerte, pulsos cada ~110 ms que alternan fuerte y flojo, un zumbido que crece y decrece, uno medio y otro largo y suave.
-    - Hay más patrones (clásica, sincronizada con la marimba, latido, rápida, S.O.S., staccato), con intensidad ajustable, «Probar» y «Probar con tono».
+    - Hay más patrones (clásica, latido, rápida, S.O.S., staccato), con intensidad ajustable, «Probar» y «Probar con tono».
   - Tono **«Marimba Teléfono»**: melodía original generada con `tools/marimba.py`. También se puede elegir un tono del sistema o cualquier archivo de audio propio.
   - Respeta el modo silencio y vibración, y No molestar. Se silencia al poner el móvil boca abajo.
 - **Filtro de llamadas** (sin IA, tiene que ser instantáneo): silenciar desconocidos, dejar sonar las llamadas repetidas (el mismo número dos veces en 3 minutos) y rechazar números ocultos. El bloqueo usa la lista del sistema.
@@ -36,7 +36,7 @@ La app solo usa Internet en `ai/ModelDownload.kt`, para descargar el modelo de h
 
 ## Modelo
 
-Se elige en Ajustes › IA local y la app lo descarga sola, en segundo plano y retomando si se corta. Los modelos son de [litert-community](https://huggingface.co/litert-community) y no hace falta cuenta:
+Se elige en Ajustes › IA local y la app lo descarga sola, en segundo plano y retomando si se corta. Se pueden tener varios y elegir cuál se usa. Se guardan en `Android/media/com.eelnicoo.telefono/modelos`, que se ve desde la app Archivos (hay un botón para abrirla) y desde ahí también se pueden borrar. Los modelos son de [litert-community](https://huggingface.co/litert-community) y no hace falta cuenta:
 
 | Modelo | Tamaño | |
 |---|---|---|

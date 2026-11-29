@@ -20,11 +20,14 @@ import android.os.VibratorManager
 import android.util.Log
 import com.eelnicoo.telefono.R
 import com.eelnicoo.telefono.data.Prefs
+import kotlin.concurrent.thread
 
 /**
  * Suena y vibra cuando entra una llamada. La app se encarga del timbre ella
  * misma (IN_CALL_SERVICE_RINGING), así que aquí se respetan el modo silencio,
  * No molestar y los ajustes de vibración, igual que haría el sistema.
+ *
+ * Hay dos vibraciones: una para el modo sonido y otra para el modo vibración.
  */
 class Ringer(private val context: Context) {
 
@@ -32,6 +35,7 @@ class Ringer(private val context: Context) {
     private val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
     private val prefs = Prefs.get(context)
     private var player: MediaPlayer? = null
+    private var sync: ToneSync? = null
     private var focus: AudioFocusRequest? = null
     private var flip: FlipDetector? = null
     var isRinging = false
@@ -56,22 +60,25 @@ class Ringer(private val context: Context) {
             AudioManager.RINGER_MODE_VIBRATE -> prefs.vibrateWhenSilent
             else -> false
         }
-        // Dos vibraciones distintas: una para el modo sonido y otra para el modo vibración.
         val pattern = if (mode == AudioManager.RINGER_MODE_NORMAL)
-            VibrationPatterns.byId(prefs.vibrationPatternRing, VibrationPatterns.IPHONE_TONE)
+            VibrationPatterns.byId(prefs.vibrationPatternRing, VibrationPatterns.TONE)
         else VibrationPatterns.byId(prefs.vibrationPatternSilent, VibrationPatterns.IPHONE)
         val intensity = prefs.vibrationIntensity
-        // Si la vibración va nota a nota con el tono, se reinicia cada vez que el tono vuelve a empezar.
-        val sync = playSound && vibrate && pattern.syncWithTone
-        if (playSound) startSound(loop = !sync)
-        val p = player
+        val toneUri = resolveRingtone(context, prefs.ringtoneUri)
+
+        if (playSound) startSound(toneUri)
         if (vibrate) {
-            if (sync && p != null) {
-                vibrateOnce(vibrator, pattern, intensity)
-                p.setOnCompletionListener { mp ->
-                    if (!isRinging) return@setOnCompletionListener
-                    mp.seekTo(0); mp.start()
-                    vibrateOnce(vibrator, pattern, intensity)
+            if (pattern.id == VibrationPatterns.TONE_ID) {
+                val rhythm = ToneRhythms.cached(context, toneUri)
+                val p = player
+                when {
+                    rhythm == null -> {
+                        // Aún no se ha analizado este tono: se analiza para la próxima y ahora va la del vídeo.
+                        vibrateRepeating(vibrator, VibrationPatterns.IPHONE, intensity)
+                        thread(name = "analiza-tono") { ToneRhythms.analyze(context, toneUri) }
+                    }
+                    p != null -> sync = ToneSync(p, rhythm, vibrator, intensity).also { it.start() }
+                    else -> vibrateRepeating(vibrator, rhythm.asPattern(), intensity)
                 }
             } else {
                 vibrateRepeating(vibrator, pattern, intensity)
@@ -88,6 +95,7 @@ class Ringer(private val context: Context) {
     fun stop() {
         isRinging = false
         flip?.stop(); flip = null
+        sync?.finish(); sync = null
         player?.runCatching { stop(); release() }
         player = null
         vibrator.cancel()
@@ -107,25 +115,25 @@ class Ringer(private val context: Context) {
         }
     }
 
-    private fun startSound(loop: Boolean) {
-        val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
+    private fun startSound(uri: Uri) {
         focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-            .setAudioAttributes(attrs).build().also { audio.requestAudioFocus(it) }
-        val uri = resolveRingtone(context, prefs.ringtoneUri)
-        player = createPlayer(context, uri, attrs, loop) ?: createPlayer(context, builtinUri(context), attrs, loop)
+            .setAudioAttributes(RING_AUDIO).build().also { audio.requestAudioFocus(it) }
+        player = createPlayer(context, uri, loop = true) ?: createPlayer(context, builtinUri(context), loop = true)
     }
 
     companion object {
         private const val TAG = "Ringer"
 
+        val RING_AUDIO: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
         private val ringAttrs get() = VibrationAttributes.createForUsage(VibrationAttributes.USAGE_RINGTONE)
 
-        fun createPlayer(context: Context, uri: Uri, attrs: AudioAttributes, loop: Boolean): MediaPlayer? = runCatching {
+        fun createPlayer(context: Context, uri: Uri, loop: Boolean): MediaPlayer? = runCatching {
             MediaPlayer().apply {
-                setAudioAttributes(attrs)
+                setAudioAttributes(RING_AUDIO)
                 setDataSource(context, uri)
                 isLooping = loop
                 prepare()
@@ -133,29 +141,32 @@ class Ringer(private val context: Context) {
             }
         }.onFailure { Log.w(TAG, "No se pudo reproducir $uri", it) }.getOrNull()
 
-        private fun effect(v: Vibrator, p: VibrationPatterns.Pattern, intensity: Int, repeat: Int): VibrationEffect {
-            if (v.hasAmplitudeControl()) {
-                return VibrationEffect.createWaveform(p.timings, VibrationPatterns.scaled(p, intensity), repeat)
-            }
+        fun effect(v: Vibrator, timings: LongArray, amplitudes: IntArray, intensity: Int, repeat: Int): VibrationEffect {
+            val amps = VibrationPatterns.scaled(amplitudes, intensity)
+            if (v.hasAmplitudeControl()) return VibrationEffect.createWaveform(timings, amps, repeat)
             // Sin control de amplitud: se juntan los tramos en «apagado/encendido», empezando por apagado.
             val t = ArrayList<Long>()
             var on = false
             var acc = 0L
-            for (i in p.timings.indices) {
-                val isOn = p.amplitudes[i] > 0
+            for (i in timings.indices) {
+                val isOn = amps[i] > 0
                 if (isOn != on) { t += acc; acc = 0; on = isOn }
-                acc += p.timings[i]
+                acc += timings[i]
             }
             t += acc
             return VibrationEffect.createWaveform(t.toLongArray(), if (repeat >= 0) 0 else -1)
         }
 
         fun vibrateRepeating(v: Vibrator, p: VibrationPatterns.Pattern, intensity: Int) {
-            if (v.hasVibrator()) v.vibrate(effect(v, p, intensity, 0), ringAttrs)
+            if (v.hasVibrator() && p.timings.isNotEmpty()) v.vibrate(effect(v, p.timings, p.amplitudes, intensity, 0), ringAttrs)
         }
 
         fun vibrateOnce(v: Vibrator, p: VibrationPatterns.Pattern, intensity: Int) {
-            if (v.hasVibrator()) v.vibrate(effect(v, p, intensity, -1), ringAttrs)
+            if (v.hasVibrator() && p.timings.isNotEmpty()) v.vibrate(effect(v, p.timings, p.amplitudes, intensity, -1), ringAttrs)
+        }
+
+        internal fun vibratePulse(v: Vibrator, pulse: Pulse, intensity: Int) {
+            v.vibrate(effect(v, pulse.timings, pulse.amplitudes, intensity, -1), ringAttrs)
         }
 
         fun builtinUri(context: Context): Uri =
@@ -168,27 +179,112 @@ class Ringer(private val context: Context) {
             else -> Uri.parse(pref)
         }
 
-        /**
-         * Para el botón «Probar» de Ajustes. Con [withTone] suena el tono elegido a la vez
-         * (para comprobar que la vibración sincronizada cuadra); devuelve el reproductor para pararlo.
-         */
-        fun preview(context: Context, patternId: String, intensity: Int, withTone: Boolean = false): MediaPlayer? {
-            val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
-            val p = VibrationPatterns.byId(patternId)
-            if (withTone) {
-                val attrs = AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-                val mp = createPlayer(context, resolveRingtone(context, Prefs.get(context).ringtoneUri), attrs, false)
-                vibrateOnce(vibrator, p, intensity)
-                return mp?.apply { setOnCompletionListener { it.release(); vibrator.cancel() } }
+        /** Algo que se está probando en Ajustes y que hay que poder parar. */
+        class Preview internal constructor(private val player: MediaPlayer?, private val sync: ToneSync?, private val v: Vibrator) {
+            fun stop() {
+                sync?.finish()
+                player?.runCatching { stop(); release() }
+                v.cancel()
             }
-            vibrateOnce(vibrator, p, intensity)
-            return null
+        }
+
+        /**
+         * Para «Probar» en Ajustes. Con [withTone] suena el tono elegido una vez, con la
+         * vibración encima, para comprobar que cuadran. Hay que llamarlo fuera del hilo principal
+         * la primera vez que se prueba un tono (lo analiza).
+         */
+        fun preview(context: Context, patternId: String, intensity: Int, withTone: Boolean = false): Preview {
+            val v = context.getSystemService(VibratorManager::class.java).defaultVibrator
+            val toneUri = resolveRingtone(context, Prefs.get(context).ringtoneUri)
+            val p = VibrationPatterns.byId(patternId)
+            val rhythm = if (p.id == VibrationPatterns.TONE_ID) ToneRhythms.analyze(context, toneUri) else null
+            if (withTone) {
+                val mp = createPlayer(context, toneUri, loop = false)
+                if (mp != null) {
+                    val s = if (rhythm != null) ToneSync(mp, rhythm, v, intensity, loop = false).also { it.start() } else null
+                    if (s == null) vibrateOnce(v, p, intensity)
+                    mp.setOnCompletionListener { s?.finish(); v.cancel(); it.release() }
+                    return Preview(mp, s, v)
+                }
+            }
+            vibrateOnce(v, rhythm?.asPattern() ?: p, intensity)
+            return Preview(null, null, v)
         }
 
         fun stopPreview(context: Context) =
             context.getSystemService(VibratorManager::class.java).defaultVibrator.cancel()
+    }
+}
+
+/**
+ * Lanza cada pulso de vibración en el momento exacto en que suena su nota,
+ * mirando la posición REAL de reproducción del audio (con su retraso de salida
+ * incluido). Así no se adelanta ni se va descuadrando, y vuelve a empezar con
+ * cada vuelta del tono.
+ */
+internal class ToneSync(
+    private val player: MediaPlayer,
+    rhythm: Rhythm,
+    private val vibrator: Vibrator,
+    private val intensity: Int,
+    private val loop: Boolean = true,
+) {
+    private val pulses = rhythm.pulses()
+    @Volatile private var running = true
+    private var worker: Thread? = null
+
+    fun start() {
+        worker = thread(name = "vibra-con-tono", priority = Thread.MAX_PRIORITY) { run() }
+    }
+
+    fun finish() {
+        running = false
+        worker?.join(200)
+        worker = null
+    }
+
+    private val startedAt = SystemClock.elapsedRealtime()
+
+    /**
+     * Posición que se está oyendo ahora mismo, en ms. Mientras el audio todavía no ha
+     * empezado a salir por el altavoz (primeros instantes) devuelve null, para no
+     * adelantar la primera nota.
+     */
+    private fun position(duration: Long): Long? = runCatching {
+        val ts = player.timestamp
+        val raw = if (ts != null && ts.mediaClockRate > 0f) {
+            ts.anchorMediaTimeUs / 1000 + ((System.nanoTime() - ts.anchorSystemNanoTime) / 1_000_000.0 * ts.mediaClockRate).toLong()
+        } else {
+            if (SystemClock.elapsedRealtime() - startedAt < 600) return@runCatching null
+            player.currentPosition.toLong()
+        }
+        if (duration > 0) raw % duration else raw
+    }.getOrNull()
+
+    private fun run() {
+        val duration = runCatching { player.duration.toLong() }.getOrDefault(0L)
+        var idx = 0
+        var last = -1L
+        while (running) {
+            val pos = position(duration)
+            if (pos == null) { Thread.sleep(5); continue }
+            if (last >= 0 && pos + 300 < last) {
+                if (!loop) break
+                idx = 0 // el tono ha vuelto a empezar
+            }
+            last = pos
+            while (idx < pulses.size && pos >= pulses[idx].timeMs - LEAD_MS) {
+                // Si por lo que sea ya ha pasado de largo (más de 120 ms), no se lanza tarde.
+                if (pos - pulses[idx].timeMs < 120) runCatching { Ringer.vibratePulse(vibrator, pulses[idx], intensity) }
+                idx++
+            }
+            Thread.sleep(3)
+        }
+    }
+
+    companion object {
+        /** El motor tarda unos milisegundos en arrancar: se adelanta un poco la orden. */
+        private const val LEAD_MS = 12L
     }
 }
 

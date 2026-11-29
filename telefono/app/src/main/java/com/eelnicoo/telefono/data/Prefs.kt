@@ -24,7 +24,7 @@ class Prefs private constructor(context: Context) {
     // --- Timbre ---
     /** Vibración cuando el móvil está en modo sonido (suena y vibra). */
     var vibrationPatternRing: String
-        get() = sp.getString("vib_pattern_ring", "iphone_tono")!!
+        get() = sp.getString("vib_pattern_ring", "tono")!!
         set(v) { sp.edit().putString("vib_pattern_ring", v).apply(); bump() }
 
     /** Vibración cuando el móvil está en modo vibración. */

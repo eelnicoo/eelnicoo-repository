@@ -20,7 +20,6 @@ import androidx.work.workDataOf
 import com.eelnicoo.telefono.MainActivity
 import com.eelnicoo.telefono.R
 import com.eelnicoo.telefono.call.CallNotifications
-import com.eelnicoo.telefono.data.Prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -95,7 +94,7 @@ class ModelDownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWor
         runCatching { setForeground(foregroundInfo(model, 0, model.sizeMb * 1_000_000L)) }
         try {
             val (path, size) = resolve(model)
-            val dir = File(applicationContext.filesDir, "modelos").apply { mkdirs() }
+            val dir = ModelStore.dir(applicationContext)
             val part = File(dir, "$path.part")
             val free = dir.usableSpace
             if (size > 0 && free < (size - part.length()) + 300_000_000L) {
@@ -104,14 +103,11 @@ class ModelDownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWor
                 )
             }
             download("https://huggingface.co/${model.repo}/resolve/main/${Uri.encode(path, "/")}", part, size, model)
-            // Solo un modelo a la vez: se borra el anterior.
+            // Se pueden tener varios; el recién bajado pasa a ser el que se usa.
             val dest = File(dir, path)
-            dir.listFiles()?.forEach { if (it != part) it.delete() }
+            if (dest.exists()) dest.delete()
             if (!part.renameTo(dest)) throw IOException("No se pudo guardar el modelo")
-            val prefs = Prefs.get(applicationContext)
-            prefs.modelPath = dest.absolutePath
-            prefs.modelName = "${model.title} (${path})"
-            AiManager.onModelChanged()
+            ModelStore.activate(applicationContext, dest)
             notifyDone(model)
             Result.success()
         } catch (e: IOException) {
