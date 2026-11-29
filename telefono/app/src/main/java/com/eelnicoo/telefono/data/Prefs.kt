@@ -53,6 +53,11 @@ class Prefs private constructor(context: Context) {
         get() = sp.getString("ringtone_name", "Marimba Teléfono")!!
         set(v) { sp.edit().putString("ringtone_name", v).apply(); bump() }
 
+    /** Agudos y graves en la vibración (Android 16, si el móvil lo admite). */
+    var hdVibration: Boolean
+        get() = bool("hd_vibration", true)
+        set(v) = setBool("hd_vibration", v)
+
     var flipToSilence: Boolean
         get() = bool("flip_silence", true)
         set(v) = setBool("flip_silence", v)

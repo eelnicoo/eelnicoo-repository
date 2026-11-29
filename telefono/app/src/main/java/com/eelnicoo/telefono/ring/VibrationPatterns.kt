@@ -17,7 +17,84 @@ object VibrationPatterns {
         val amplitudes: IntArray,
         /** Va nota a nota con un tono: en modo sonido se reinicia cada vez que el tono vuelve a empezar. */
         val syncWithTone: Boolean = false,
+        /**
+         * Versión con agudos y graves (Android 16, «envelope effects»): además de la fuerza,
+         * cada tramo lleva su «sharpness» (0 = grave, 1 = agudo). Si el móvil no lo admite,
+         * se usa [timings]/[amplitudes].
+         */
+        val envelope: List<EnvPoint>? = null,
     )
+
+    /** Un punto de la envolvente: llega a [intensity] y [sharpness] en [durationMs]. */
+    class EnvPoint(val intensity: Float, val sharpness: Float, val durationMs: Long)
+
+    /** Un tramo de vibración: de [from] a [to] (0-255) durante [dur] ms, con su agudeza. */
+    private class Ev(val start: Long, val dur: Long, val from: Int, val to: Int, val sharp: Float)
+
+    /** Construye a la vez la versión normal (solo fuerza) y la de agudos y graves. */
+    private fun fromEvents(id: String, name: String, desc: String, events: List<Ev>, cycle: Long): Pattern {
+        val t = ArrayList<Long>(); val a = ArrayList<Int>()
+        var now = 0L
+        for (e in events) {
+            if (e.start > now) { t += e.start - now; a += 0; now = e.start }
+            if (e.from == e.to) { t += e.dur; a += e.from }
+            else {
+                val steps = (e.dur / 25).toInt().coerceAtLeast(1)
+                for (i in 0 until steps) {
+                    val x = if (steps == 1) 0f else i / (steps - 1f)
+                    t += e.dur / steps; a += (e.from + (e.to - e.from) * x).toInt()
+                }
+            }
+            now = e.start + e.dur
+        }
+        if (cycle > now) { t += cycle - now; a += 0 }
+
+        // Envolvente: cada punto dura al menos 20 ms (lo que exigen los móviles que lo admiten)
+        // y todo termina en intensidad 0.
+        val env = ArrayList<EnvPoint>()
+        now = 0L
+        for (e in events) {
+            if (e.start - now >= 20) env += EnvPoint(0f, e.sharp, e.start - now)
+            val up = 20L
+            val body = e.dur - 2 * up
+            env += EnvPoint(e.from / 255f, e.sharp, up)
+            if (body >= 20) {
+                env += EnvPoint(e.to / 255f, e.sharp, body)
+                env += EnvPoint(0f, e.sharp, up)
+            } else {
+                env += EnvPoint(0f, e.sharp, (e.dur - up).coerceAtLeast(20))
+            }
+            now = e.start + e.dur
+        }
+        if (cycle - now >= 20) env += EnvPoint(0f, events.last().sharp, cycle - now)
+        return Pattern(id, name, desc, t.toLongArray(), a.toIntArray(), envelope = env)
+    }
+
+    private const val AGUDA = 0.85f
+    private const val GRAVE = 0.2f
+
+    /**
+     * La vibración del iPhone tal como la describe el usuario:
+     * aguda · 5 rápidas fuertes · aguda · 4 rápidas fuertes · aguda · 4 rápidas fuertes ·
+     * aguda final que va a menos. Pulsos cada ~110 ms (lo medido en el vídeo) y luego silencio.
+     */
+    private fun iphoneDescribed(): Pattern {
+        val ev = ArrayList<Ev>()
+        fun aguda(start: Long, dur: Long, from: Int, to: Int = from) { ev += Ev(start, dur, from, to, AGUDA) }
+        fun golpes(first: Long, count: Int) { for (i in 0 until count) ev += Ev(first + i * 110L, 45, 255, 255, GRAVE) }
+        aguda(0, 150, 210)
+        golpes(230, 5)
+        aguda(775, 375, 215)
+        golpes(1230, 4)
+        aguda(1665, 270, 215)
+        golpes(2015, 4)
+        aguda(2450, 655, 230, 60)
+        return fromEvents(
+            "iphone", "iPhone",
+            "Aguda · 5 golpes · aguda · 4 golpes · aguda · 4 golpes · aguda que va a menos",
+            ev, 4520,
+        )
+    }
 
     private fun build(vararg segments: Pair<Long, Int>) = segments.toList().let { list ->
         list.map { it.first }.toLongArray() to list.map { it.second }.toIntArray()
@@ -78,14 +155,14 @@ object VibrationPatterns {
             "Golpe, pulsos, zumbido que crece y uno largo que va de más a menos. Ciclo de 5,2 s",
             t.toLongArray(), a.toIntArray(),
         ) else Pattern(
-            "iphone_original", "iPhone (tal cual el vídeo)",
-            "Igual, pero el zumbido largo del final va siempre igual de suave",
+            "iphone_original", "iPhone (medida del vídeo)",
+            "La primera versión, medida pulso a pulso sobre el audio del vídeo",
             t.toLongArray(), a.toIntArray(),
         )
     }
     private const val IPHONE_CYCLE_MS = 5200L
 
-    val IPHONE: Pattern = iphone(fadeEnd = true)
+    val IPHONE: Pattern = iphoneDescribed()
     val IPHONE_ORIGINAL: Pattern = iphone(fadeEnd = false)
 
     const val TONE_ID = "tono"

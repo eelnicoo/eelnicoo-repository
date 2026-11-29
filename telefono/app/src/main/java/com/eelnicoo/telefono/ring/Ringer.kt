@@ -12,6 +12,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
@@ -74,14 +75,14 @@ class Ringer(private val context: Context) {
                 when {
                     rhythm == null -> {
                         // Aún no se ha analizado este tono: se analiza para la próxima y ahora va la del vídeo.
-                        vibrateRepeating(vibrator, VibrationPatterns.IPHONE, intensity)
+                        vibrateRepeating(vibrator, VibrationPatterns.IPHONE, intensity, prefs.hdVibration)
                         thread(name = "analiza-tono") { ToneRhythms.analyze(context, toneUri) }
                     }
                     p != null -> sync = ToneSync(p, rhythm, vibrator, intensity).also { it.start() }
                     else -> vibrateRepeating(vibrator, rhythm.asPattern(), intensity)
                 }
             } else {
-                vibrateRepeating(vibrator, pattern, intensity)
+                vibrateRepeating(vibrator, pattern, intensity, prefs.hdVibration)
             }
         }
         if (prefs.flipToSilence && (playSound || vibrate)) {
@@ -157,12 +158,33 @@ class Ringer(private val context: Context) {
             return VibrationEffect.createWaveform(t.toLongArray(), if (repeat >= 0) 0 else -1)
         }
 
-        fun vibrateRepeating(v: Vibrator, p: VibrationPatterns.Pattern, intensity: Int) {
-            if (v.hasVibrator() && p.timings.isNotEmpty()) v.vibrate(effect(v, p.timings, p.amplitudes, intensity, 0), ringAttrs)
+        /** ¿Este móvil sabe hacer vibraciones con agudos y graves (Android 16)? */
+        fun supportsHd(v: Vibrator): Boolean =
+            Build.VERSION.SDK_INT >= 36 && runCatching { v.areEnvelopeEffectsSupported() }.getOrDefault(false)
+
+        /** La versión con agudos y graves, o null si no se puede (y entonces va la normal). */
+        private fun hdEffect(v: Vibrator, p: VibrationPatterns.Pattern, intensity: Int, repeat: Boolean): VibrationEffect? {
+            val env = p.envelope ?: return null
+            if (!supportsHd(v) || Build.VERSION.SDK_INT < 36) return null
+            return runCatching {
+                val f = intensity.coerceIn(10, 100) / 100f
+                val b = VibrationEffect.BasicEnvelopeBuilder().setInitialSharpness(env.first().sharpness)
+                env.forEach { b.addControlPoint((it.intensity * f).coerceIn(0f, 1f), it.sharpness, it.durationMs) }
+                val once = b.build()
+                if (repeat) VibrationEffect.createRepeatingEffect(once) else once
+            }.onFailure { Log.w(TAG, "Sin agudos y graves: ${it.message}") }.getOrNull()
         }
 
-        fun vibrateOnce(v: Vibrator, p: VibrationPatterns.Pattern, intensity: Int) {
-            if (v.hasVibrator() && p.timings.isNotEmpty()) v.vibrate(effect(v, p.timings, p.amplitudes, intensity, -1), ringAttrs)
+        fun vibrateRepeating(v: Vibrator, p: VibrationPatterns.Pattern, intensity: Int, hd: Boolean = false) {
+            if (!v.hasVibrator() || p.timings.isEmpty()) return
+            val e = (if (hd) hdEffect(v, p, intensity, repeat = true) else null) ?: effect(v, p.timings, p.amplitudes, intensity, 0)
+            v.vibrate(e, ringAttrs)
+        }
+
+        fun vibrateOnce(v: Vibrator, p: VibrationPatterns.Pattern, intensity: Int, hd: Boolean = false) {
+            if (!v.hasVibrator() || p.timings.isEmpty()) return
+            val e = (if (hd) hdEffect(v, p, intensity, repeat = false) else null) ?: effect(v, p.timings, p.amplitudes, intensity, -1)
+            v.vibrate(e, ringAttrs)
         }
 
         internal fun vibratePulse(v: Vibrator, pulse: Pulse, intensity: Int) {
@@ -202,12 +224,12 @@ class Ringer(private val context: Context) {
                 val mp = createPlayer(context, toneUri, loop = false)
                 if (mp != null) {
                     val s = if (rhythm != null) ToneSync(mp, rhythm, v, intensity, loop = false).also { it.start() } else null
-                    if (s == null) vibrateOnce(v, p, intensity)
+                    if (s == null) vibrateOnce(v, p, intensity, Prefs.get(context).hdVibration)
                     mp.setOnCompletionListener { s?.finish(); v.cancel(); it.release() }
                     return Preview(mp, s, v)
                 }
             }
-            vibrateOnce(v, rhythm?.asPattern() ?: p, intensity)
+            vibrateOnce(v, rhythm?.asPattern() ?: p, intensity, Prefs.get(context).hdVibration)
             return Preview(null, null, v)
         }
 
