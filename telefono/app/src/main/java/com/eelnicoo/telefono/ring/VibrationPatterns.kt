@@ -57,9 +57,9 @@ object VibrationPatterns {
             if (e.start - now >= 20) env += EnvPoint(0f, e.sharp, e.start - now)
             val up = 20L
             val body = e.dur - 2 * up
-            env += EnvPoint(e.from / 255f, e.sharp, up)
+            env += EnvPoint(envI(e.from), e.sharp, up)
             if (body >= 20) {
-                env += EnvPoint(e.to / 255f, e.sharp, body)
+                env += EnvPoint(envI(e.to), e.sharp, body)
                 env += EnvPoint(0f, e.sharp, up)
             } else {
                 env += EnvPoint(0f, e.sharp, (e.dur - up).coerceAtLeast(20))
@@ -70,8 +70,12 @@ object VibrationPatterns {
         return Pattern(id, name, desc, t.toLongArray(), a.toIntArray(), envelope = env)
     }
 
-    private const val AGUDA = 0.85f
-    private const val GRAVE = 0.2f
+    // Sin irse a los extremos: cuanto más lejos de la frecuencia propia del motor, más flojo vibra.
+    private const val AGUDA = 0.68f
+    private const val GRAVE = 0.32f
+
+    /** En la versión con agudos y graves todo va un 25 % más fuerte (hasta el máximo). */
+    private fun envI(amp: Int) = (amp / 255f * 1.25f).coerceAtMost(1f)
 
     /**
      * La vibración del iPhone tal como la describe el usuario:

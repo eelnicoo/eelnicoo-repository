@@ -97,7 +97,7 @@ object Recordings {
 
     fun refresh(ctx: Context): List<Recording> = synchronized(lock) {
         val meta = readMeta(ctx)
-        val list = dir(ctx).listFiles()?.filter { it.isFile && it.name.endsWith(".m4a") }.orEmpty().map { f ->
+        val list = dir(ctx).listFiles()?.filter { it.isFile && (it.name.endsWith(".m4a") || it.name.endsWith(".aac")) }.orEmpty().map { f ->
             val o = meta.optJSONObject(f.name)
             Recording(
                 file = f,

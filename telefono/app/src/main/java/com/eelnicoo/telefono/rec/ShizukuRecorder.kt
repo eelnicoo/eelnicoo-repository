@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -112,12 +114,15 @@ class ShizukuRecorderService : IRecorderService.Stub {
     override fun maxAmplitude(): Int = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0)
 }
 
-/** El lado de la app: comprueba Shizuku, pide permiso y habla con el servicio de grabación. */
+/** El lado de la app: comprueba Shizuku, pide permiso y lanza el grabador. */
 object ShizukuRecorder {
     private const val TAG = "ShizukuRecorder"
     const val REQUEST_CODE = 4711
 
     enum class Status { NOT_RUNNING, NO_PERMISSION, NO_CAPTURE_PERMISSION, READY }
+
+    /** Cómo acabó el último intento: el archivo donde se graba (puede cambiar a .aac) o el error. */
+    data class StartResult(val file: File?, val error: String?)
 
     private val _status = MutableStateFlow(Status.NOT_RUNNING)
     val status: StateFlow<Status> = _status
@@ -126,32 +131,13 @@ object ShizukuRecorder {
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError
 
-    @Volatile private var service: IRecorderService? = null
-    private var bound = false
     private lateinit var app: Context
-
-    private val args by lazy {
-        Shizuku.UserServiceArgs(ComponentName(app.packageName, ShizukuRecorderService::class.java.name))
-            .daemon(false)
-            .processNameSuffix("grabador")
-            .debuggable(false)
-            .version(1)
-    }
-
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            service = binder?.takeIf { it.pingBinder() }?.let { IRecorderService.Stub.asInterface(it) }
-            connected?.countDown()
-        }
-        override fun onServiceDisconnected(name: ComponentName?) { service = null; bound = false }
-    }
-    @Volatile private var connected: CountDownLatch? = null
 
     fun init(context: Context) {
         app = context.applicationContext
         runCatching {
             Shizuku.addBinderReceivedListenerSticky { refresh() }
-            Shizuku.addBinderDeadListener { service = null; bound = false; refresh() }
+            Shizuku.addBinderDeadListener { refresh() }
             Shizuku.addRequestPermissionResultListener { _, _ -> refresh() }
         }
         refresh()
@@ -175,60 +161,191 @@ object ShizukuRecorder {
         runCatching { Shizuku.requestPermission(REQUEST_CODE) }
     }
 
-    /** Arranca el proceso de grabación de antemano (tarda un segundo), para tenerlo listo al descolgar. */
-    fun warmUp() {
-        if (refresh() != Status.READY || bound) return
-        runCatching {
-            connected = CountDownLatch(1)
-            Shizuku.bindUserService(args, connection)
-            bound = true
-        }.onFailure { Log.w(TAG, "No se pudo arrancar el servicio de Shizuku", it) }
+    /** Ya no hace falta arrancar nada antes: el grabador se lanza en el momento. */
+    fun warmUp() = Unit
+
+    // --- Vía 1: el grabador como comando de ADB (funciona también en perfiles secundarios) ---
+
+    @Volatile private var proc: Process? = null
+    private var copier: Thread? = null
+    @Volatile private var bytes = 0L
+    @Volatile private var lastBytes = 0L
+
+    private fun newProcess(vararg cmd: String): Process {
+        val m = Shizuku::class.java.getDeclaredMethod(
+            "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java,
+        )
+        m.isAccessible = true
+        return m.invoke(null, cmd, null, null) as Process
     }
 
-    /** Espera (como mucho [timeoutMs]) a que el servicio esté listo. Llamar fuera del hilo principal. */
+    private fun shellCommand(arg: String): Array<String> {
+        val apk = app.applicationInfo.sourceDir
+        val main = ShellRecorderMain::class.java.name
+        return arrayOf("sh", "-c", "CLASSPATH='$apk' exec app_process /system/bin $main $arg")
+    }
+
+    /** Lee la primera línea de estado (LISTO / ERROR / INFO), con tiempo máximo. */
+    private fun firstStatusLine(p: Process, timeoutMs: Long): String? {
+        val result = arrayOfNulls<String>(1)
+        val latch = CountDownLatch(1)
+        Thread {
+            runCatching {
+                val r = p.errorStream.bufferedReader()
+                while (true) {
+                    val line = r.readLine() ?: break
+                    if (line.startsWith("LISTO") || line.startsWith("ERROR") || line.startsWith("INFO")) {
+                        result[0] = line; break
+                    }
+                }
+            }
+            latch.countDown()
+        }.start()
+        latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+        return result[0]
+    }
+
+    private fun startProcess(target: File): StartResult {
+        val out = File(target.parentFile, target.nameWithoutExtension + ".aac")
+        val p = runCatching { newProcess(*shellCommand("grabar")) }
+            .getOrElse { return StartResult(null, "No se pudo lanzar el grabador: ${it.message}") }
+        val status = firstStatusLine(p, 8000)
+        if (status == null || !status.startsWith("LISTO")) {
+            runCatching { p.destroy() }
+            return StartResult(null, status?.removePrefix("ERROR ")?.trim() ?: "El grabador no ha contestado")
+        }
+        proc = p
+        bytes = 0; lastBytes = 0
+        copier = Thread {
+            runCatching {
+                out.outputStream().use { o ->
+                    val buf = ByteArray(16 * 1024)
+                    val input = p.inputStream
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        o.write(buf, 0, n)
+                        bytes += n
+                    }
+                }
+            }
+        }.apply { start() }
+        target.delete()
+        return StartResult(out, null)
+    }
+
+    private fun stopProcess() {
+        val p = proc ?: return
+        runCatching { p.outputStream.write("parar\n".toByteArray()); p.outputStream.flush() }
+        runCatching { copier?.join(4000) }
+        runCatching { p.destroy() }
+        proc = null
+        copier = null
+    }
+
+    // --- Vía 2 (plan B): servicio de Shizuku (UserService) ---
+
+    @Volatile private var service: IRecorderService? = null
+    private var bound = false
+    @Volatile private var connected: CountDownLatch? = null
+
+    private val args by lazy {
+        Shizuku.UserServiceArgs(ComponentName(app.packageName, ShizukuRecorderService::class.java.name))
+            .daemon(false).processNameSuffix("grabador").debuggable(false).version(2)
+    }
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            service = binder?.takeIf { it.pingBinder() }?.let { IRecorderService.Stub.asInterface(it) }
+            connected?.countDown()
+        }
+        override fun onServiceDisconnected(name: ComponentName?) { service = null; bound = false }
+    }
+
     private fun awaitService(timeoutMs: Long): IRecorderService? {
         service?.let { return it }
-        warmUp()
+        if (!bound) {
+            runCatching {
+                connected = CountDownLatch(1)
+                Handler(Looper.getMainLooper()).post { runCatching { Shizuku.bindUserService(args, connection) } }
+                bound = true
+            }
+        }
         connected?.await(timeoutMs, TimeUnit.MILLISECONDS)
+        if (service == null) {
+            // No arrancó: se suelta para reintentar de cero la próxima vez
+            runCatching { Shizuku.unbindUserService(args, connection, true) }
+            bound = false
+        }
         return service
     }
 
-    /** Graba la llamada en [file]. Devuelve null si va bien, o el motivo por el que no. */
-    fun start(file: File, timeoutMs: Long = 4000): String? {
+    private fun startService(target: File): StartResult {
+        val s = awaitService(6000) ?: return StartResult(null, "el servicio de Shizuku no arranca")
+        val err = runCatching {
+            val pfd = ParcelFileDescriptor.open(
+                target,
+                ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
+            )
+            pfd.use { s.start(it) }
+        }.getOrElse { it.toString() }
+        return if (err == null) StartResult(target, null) else StartResult(null, err)
+    }
+
+    // --- Lo que usa la app ---
+
+    @Volatile private var mode = 0 // 0 nada, 1 comando, 2 servicio
+
+    /** Graba la llamada. Llamar fuera del hilo principal. */
+    fun start(target: File): StartResult {
         val st = refresh()
-        val err = if (st != Status.READY) "Shizuku no está listo ($st)" else {
-            val s = awaitService(timeoutMs)
-            if (s == null) "El servicio de Shizuku no ha arrancado a tiempo"
-            else runCatching {
-                val pfd = ParcelFileDescriptor.open(
-                    file,
-                    ParcelFileDescriptor.MODE_READ_WRITE or ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_TRUNCATE,
-                )
-                pfd.use { s.start(it) }
-            }.getOrElse { it.toString() }
+        if (st != Status.READY) return StartResult(null, "Shizuku no está listo ($st)").also { _lastError.value = it.error }
+        val a = startProcess(target)
+        if (a.error == null) { mode = 1; _lastError.value = null; return a }
+        Log.w(TAG, "Vía comando: ${a.error}")
+        val b = startService(target)
+        if (b.error == null) { mode = 2; _lastError.value = null; return b }
+        val msg = "${a.error} · plan B: ${b.error}"
+        _lastError.value = msg
+        return StartResult(null, msg)
+    }
+
+    fun stop() {
+        when (mode) {
+            1 -> stopProcess()
+            2 -> runCatching { service?.stop() }
         }
-        _lastError.value = err
-        return err
+        mode = 0
+    }
+
+    /** Algo parecido al volumen: con la vía de comando, si llegan datos nuevos. */
+    fun maxAmplitude(): Int = when (mode) {
+        1 -> { val b = bytes; val moving = b > lastBytes; lastBytes = b; if (moving) 1000 else 0 }
+        2 -> runCatching { service?.maxAmplitude() ?: -1 }.getOrDefault(-1)
+        else -> -1
+    }
+
+    fun release() {
+        if (bound) runCatching { Shizuku.unbindUserService(args, connection, true) }
+        bound = false
+        service = null
     }
 
     /** Para el botón «Probar Shizuku» de Ajustes. Llamar fuera del hilo principal. */
     fun diagnose(): String {
-        val st = refresh()
-        if (st == Status.NOT_RUNNING) return "Shizuku no está en marcha"
-        if (st == Status.NO_PERMISSION) return "Falta darle permiso a Teléfono en Shizuku"
-        val s = awaitService(4000) ?: return "El servicio de Shizuku no ha arrancado (¿Shizuku actualizado?)"
-        return runCatching { "Servicio en marcha · " + s.info() }.getOrElse { "Error: $it" }
-    }
-
-    fun stop() { runCatching { service?.stop() } }
-
-    fun maxAmplitude(): Int = runCatching { service?.maxAmplitude() ?: -1 }.getOrDefault(-1)
-
-    /** Cierra el proceso de grabación cuando no hay llamadas (no hace falta tenerlo abierto). */
-    fun release() {
-        if (!bound) return
-        runCatching { Shizuku.unbindUserService(args, connection, true) }
-        bound = false
-        service = null
+        when (refresh()) {
+            Status.NOT_RUNNING -> return "Shizuku no está en marcha"
+            Status.NO_PERMISSION -> return "Falta darle permiso a Teléfono en Shizuku"
+            else -> Unit
+        }
+        val p = runCatching { newProcess(*shellCommand("comprobar")) }
+            .getOrElse { return "No se pudo lanzar el grabador: ${it.message}" }
+        val line = firstStatusLine(p, 8000)
+        runCatching { p.destroy() }
+        return when {
+            line == null -> "El grabador no ha contestado"
+            line.startsWith("INFO") -> "Grabador en marcha · " + line.removePrefix("INFO").trim()
+            else -> line
+        }
     }
 }

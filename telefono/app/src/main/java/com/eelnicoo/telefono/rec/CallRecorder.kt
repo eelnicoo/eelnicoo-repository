@@ -146,9 +146,11 @@ class RecordingService : Service() {
         Thread {
             // 1) Con Shizuku: la llamada de verdad, las dos voces.
             var both = false
+            var file = file
             if (prefs.useShizuku) {
-                val err = ShizukuRecorder.start(file)
-                if (err == null) both = true else Log.w(TAG, "Shizuku no ha podido grabar: $err")
+                val r = ShizukuRecorder.start(file)
+                if (r.error == null && r.file != null) { both = true; file = r.file }
+                else Log.w(TAG, "Shizuku no ha podido grabar: ${r.error}")
             }
             // 2) Si no, el micrófono. VOICE_RECOGNITION capta casi sin filtrar (el altavoz se oye).
             val rec = if (both) null else listOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
