@@ -2,6 +2,7 @@ package com.eelnicoo.telefono.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -270,11 +271,13 @@ private fun Bubble(m: ChatMsg) {
                     }
                 ).padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
-            Text(
-                m.text,
-                color = if (m.fromUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.bodyLarge,
-            )
+            SelectionContainer {
+                Text(
+                    m.text,
+                    color = if (m.fromUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
             m.actions.forEach { a ->
                 Spacer(Modifier.height(8.dp))
                 FilledTonalButton(onClick = {

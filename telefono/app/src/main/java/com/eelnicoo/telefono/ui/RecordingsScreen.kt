@@ -2,6 +2,7 @@ package com.eelnicoo.telefono.ui
 
 import android.media.MediaPlayer
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Pause
@@ -242,9 +244,13 @@ private fun RecordingDetail(r: Recording, onClose: () -> Unit) {
                             Icon(Icons.Filled.CheckCircle, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
                             Spacer(Modifier.width(8.dp))
                             Text("Lo que ha entendido la IA", style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { copyText(ctx, "Resumen", summary) }) {
+                                Icon(Icons.Filled.ContentCopy, "Copiar resumen", tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                            }
                         }
                         Spacer(Modifier.height(6.dp))
+                        SelectionContainer { Column {
                         summary.lines().filter { it.isNotBlank() }.forEach { line ->
                             val head = line.substringBefore(":", "")
                             if (head.isNotEmpty() && head.length < 14 && head == head.uppercase()) {
@@ -255,6 +261,7 @@ private fun RecordingDetail(r: Recording, onClose: () -> Unit) {
                                 Text(line.trim(), color = MaterialTheme.colorScheme.onPrimaryContainer)
                             }
                         }
+                        } }
                     }
                 }
             }
@@ -275,9 +282,11 @@ private fun RecordingDetail(r: Recording, onClose: () -> Unit) {
                 }
             }
             items(answers) { qa ->
-                Column(Modifier.padding(vertical = 6.dp)) {
-                    Text(qa.q, fontWeight = FontWeight.SemiBold)
-                    Text(qa.a, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SelectionContainer {
+                    Column(Modifier.padding(vertical = 6.dp)) {
+                        Text(qa.q, fontWeight = FontWeight.SemiBold)
+                        Text(qa.a, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -285,10 +294,17 @@ private fun RecordingDetail(r: Recording, onClose: () -> Unit) {
         r.transcript?.let { t ->
             item {
                 Spacer(Modifier.height(12.dp))
-                TextButton(onClick = { showTranscript = !showTranscript }) {
-                    Text(if (showTranscript) "Ocultar transcripción" else "Ver transcripción")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { showTranscript = !showTranscript }) {
+                        Text(if (showTranscript) "Ocultar transcripción" else "Ver transcripción")
+                    }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { copyText(ctx, "Transcripción", "Llamada con ${r.title} · ${CallStats.whenLabel(r.start)}\n\n$t") }) {
+                        Icon(Icons.Filled.ContentCopy, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Copiar")
+                    }
                 }
-                if (showTranscript) Text(t, style = MaterialTheme.typography.bodyMedium)
+                // Pulsación larga para seleccionar un trozo
+                if (showTranscript) SelectionContainer { Text(t, style = MaterialTheme.typography.bodyMedium) }
             }
         }
     }
@@ -307,4 +323,10 @@ private fun RecordingDetail(r: Recording, onClose: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
         )
     }
+}
+
+/** Copia un texto al portapapeles (Android enseña su propio aviso de «copiado»). */
+fun copyText(ctx: android.content.Context, label: String, text: String) {
+    val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+    cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
 }

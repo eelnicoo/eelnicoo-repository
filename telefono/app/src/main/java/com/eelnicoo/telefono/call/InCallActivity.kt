@@ -11,7 +11,26 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -183,7 +202,7 @@ private fun CallScreen(onFinished: () -> Unit, onProximity: (Boolean) -> Unit) {
         else -> ""
     }
 
-    Box(Modifier.fillMaxSize().background(Palette.callBackground)) {
+    Box(Modifier.fillMaxSize().background(callBackground())) {
         Column(
             Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -355,21 +374,103 @@ private fun IncomingControls(
     onRemind: () -> Unit,
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             SmallAction(Icons.Filled.Alarm, "Recordar", onRemind)
+            CircleAction(Icons.Filled.CallEnd, "Rechazar", size = 64.dp, background = Palette.Red, onClick = onDecline)
             SmallAction(Icons.AutoMirrored.Filled.Message, "Mensaje", onMessage)
         }
-        Spacer(Modifier.height(36.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            CircleAction(Icons.Filled.CallEnd, "Rechazar", size = 78.dp, background = Palette.Red, onClick = onDecline)
-            val t = rememberInfiniteTransition(label = "contestar")
-            val bounce by t.animateFloat(1f, 1.08f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "b")
-            Box(Modifier.scale(bounce)) {
-                CircleAction(
-                    Icons.Filled.Call, if (otherActive) "Retener y aceptar" else "Aceptar",
-                    size = 78.dp, background = Palette.Green, onClick = onAnswer,
-                )
-            }
+        Spacer(Modifier.height(40.dp))
+        SlideToAnswer(
+            label = if (otherActive) "desliza para retener y responder" else "desliza para responder",
+            onAnswer = onAnswer,
+        )
+    }
+}
+
+/**
+ * Barra para coger la llamada deslizando: se arrastra el círculo verde hasta el
+ * final. Si se suelta antes, vuelve a su sitio (así no se coge sin querer).
+ */
+/**
+ * Fondo de la pantalla de llamada: gris arriba, casi negro abajo, y el tono va
+ * cambiando muy despacio (azulado, malva, verdoso...), sin llegar a ser de colores.
+ */
+@Composable
+private fun callBackground(): Brush {
+    val t = rememberInfiniteTransition(label = "fondo")
+    val a by t.animateFloat(0f, 1f, infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Reverse), label = "a")
+    val b by t.animateFloat(0f, 1f, infiniteRepeatable(tween(9500, easing = LinearEasing), RepeatMode.Reverse), label = "b")
+    val azulado = Color(0xFF6B7380)
+    val malva = Color(0xFF7A7285)
+    val verdoso = Color(0xFF66787A)
+    val top = lerp(lerp(azulado, malva, a), verdoso, b * 0.6f)
+    val mid = lerp(top, Color(0xFF26282C), 0.55f)
+    return Brush.verticalGradient(0f to top, 0.5f to mid, 1f to Color(0xFF0C0D0F))
+}
+
+@Composable
+private fun SlideToAnswer(label: String, onAnswer: () -> Unit) {
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val offset = remember { Animatable(0f) }
+    var answered by remember { mutableStateOf(false) }
+    val knob = 66.dp
+    val pad = 6.dp
+    // Brillo que recorre el texto, como invitando a deslizar
+    val shimmer = rememberInfiniteTransition(label = "brillo")
+    val shine by shimmer.animateFloat(-300f, 900f, infiniteRepeatable(tween(2200)), label = "x")
+
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(knob + pad * 2)
+            .clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.13f)),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val maxPx = with(density) { (maxWidth - knob - pad * 2).toPx() }.coerceAtLeast(1f)
+        val progress = (offset.value / maxPx).coerceIn(0f, 1f)
+        Text(
+            label,
+            modifier = Modifier.fillMaxWidth().padding(start = knob + pad).alpha(1f - progress * 1.4f),
+            textAlign = TextAlign.Center,
+            style = TextStyle(
+                fontSize = 18.sp,
+                brush = Brush.linearGradient(
+                    listOf(Color.White.copy(alpha = 0.45f), Color.White, Color.White.copy(alpha = 0.45f)),
+                    start = Offset(shine, 0f), end = Offset(shine + 260f, 0f),
+                ),
+            ),
+        )
+        Box(
+            Modifier
+                .offset { IntOffset(offset.value.roundToInt(), 0) }
+                .padding(pad)
+                .size(knob)
+                .clip(CircleShape)
+                .background(Palette.Green)
+                .pointerInput(maxPx) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            scope.launch {
+                                if (!answered && offset.value > maxPx * 0.82f) {
+                                    answered = true
+                                    offset.animateTo(maxPx, tween(120))
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onAnswer()
+                                } else if (!answered) {
+                                    offset.animateTo(0f, spring(dampingRatio = 0.6f))
+                                }
+                            }
+                        },
+                        onDragCancel = { scope.launch { if (!answered) offset.animateTo(0f, spring(dampingRatio = 0.6f)) } },
+                        onHorizontalDrag = { change, delta ->
+                            change.consume()
+                            if (!answered) scope.launch { offset.snapTo((offset.value + delta).coerceIn(0f, maxPx)) }
+                        },
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Call, "Desliza para responder", tint = Color.White, modifier = Modifier.size(30.dp))
         }
     }
 }
