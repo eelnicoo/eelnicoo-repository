@@ -374,23 +374,19 @@ private fun IncomingControls(
     onRemind: () -> Unit,
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             SmallAction(Icons.Filled.Alarm, "Recordar", onRemind)
-            CircleAction(Icons.Filled.CallEnd, "Rechazar", size = 64.dp, background = Palette.Red, onClick = onDecline)
             SmallAction(Icons.AutoMirrored.Filled.Message, "Mensaje", onMessage)
         }
         Spacer(Modifier.height(40.dp))
-        SlideToAnswer(
-            label = if (otherActive) "desliza para retener y responder" else "desliza para responder",
+        SwipeToAnswer(
+            acceptLabel = if (otherActive) "retener y aceptar" else "aceptar",
             onAnswer = onAnswer,
+            onDecline = onDecline,
         )
     }
 }
 
-/**
- * Barra para coger la llamada deslizando: se arrastra el círculo verde hasta el
- * final. Si se suelta antes, vuelve a su sitio (así no se coge sin querer).
- */
 /**
  * Fondo de la pantalla de llamada: gris arriba, casi negro abajo, y el tono va
  * cambiando muy despacio (azulado, malva, verdoso...), sin llegar a ser de colores.
@@ -408,69 +404,114 @@ private fun callBackground(): Brush {
     return Brush.verticalGradient(0f to top, 0.5f to mid, 1f to Color(0xFF0C0D0F))
 }
 
+/**
+ * Barra para contestar deslizando: el círculo empieza en el centro.
+ * A la derecha (verde) se acepta; a la izquierda (rojo) se rechaza.
+ * Si se suelta antes de llegar al final, vuelve al centro (así no se coge sin querer).
+ */
 @Composable
-private fun SlideToAnswer(label: String, onAnswer: () -> Unit) {
+private fun SwipeToAnswer(acceptLabel: String, onAnswer: () -> Unit, onDecline: () -> Unit) {
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val offset = remember { Animatable(0f) }
-    var answered by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf(false) }
     val knob = 66.dp
-    val pad = 6.dp
-    // Brillo que recorre el texto, como invitando a deslizar
+    val pad = 7.dp
+    // Brillo que recorre los textos, invitando a deslizar
     val shimmer = rememberInfiniteTransition(label = "brillo")
-    val shine by shimmer.animateFloat(-300f, 900f, infiniteRepeatable(tween(2200)), label = "x")
+    val shine by shimmer.animateFloat(0f, 1f, infiniteRepeatable(tween(2000, easing = LinearEasing)), label = "x")
 
     BoxWithConstraints(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(knob + pad * 2)
-            .clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.13f)),
-        contentAlignment = Alignment.CenterStart,
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(knob + pad * 2),
+        contentAlignment = Alignment.Center,
     ) {
-        val maxPx = with(density) { (maxWidth - knob - pad * 2).toPx() }.coerceAtLeast(1f)
-        val progress = (offset.value / maxPx).coerceIn(0f, 1f)
-        Text(
-            label,
-            modifier = Modifier.fillMaxWidth().padding(start = knob + pad).alpha(1f - progress * 1.4f),
-            textAlign = TextAlign.Center,
-            style = TextStyle(
-                fontSize = 18.sp,
-                brush = Brush.linearGradient(
-                    listOf(Color.White.copy(alpha = 0.45f), Color.White, Color.White.copy(alpha = 0.45f)),
-                    start = Offset(shine, 0f), end = Offset(shine + 260f, 0f),
-                ),
-            ),
-        )
+        val maxPx = with(density) { ((maxWidth - knob - pad * 2) / 2).toPx() }.coerceAtLeast(1f)
+        val p = (offset.value / maxPx).coerceIn(-1f, 1f) // -1 rechazar … 0 centro … 1 aceptar
+        val trackColor = when {
+            p > 0 -> lerp(Color.White.copy(alpha = 0.13f), Palette.Green.copy(alpha = 0.55f), p)
+            p < 0 -> lerp(Color.White.copy(alpha = 0.13f), Palette.Red.copy(alpha = 0.55f), -p)
+            else -> Color.White.copy(alpha = 0.13f)
+        }
+        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(50)).background(trackColor))
+
+        // Extremos: rechazar a la izquierda, aceptar a la derecha
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 22.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.CallEnd, "Rechazar", tint = Palette.Red, modifier = Modifier.size(28.dp).alpha(1f - p.coerceAtLeast(0f)))
+            Spacer(Modifier.weight(1f))
+            Icon(Icons.Filled.Call, "Aceptar", tint = Palette.Green, modifier = Modifier.size(28.dp).alpha(1f + p.coerceAtMost(0f)))
+        }
+        // Textos con brillo: «‹ rechazar» y «aceptar ›»
+        Row(Modifier.fillMaxWidth().padding(horizontal = 58.dp), verticalAlignment = Alignment.CenterVertically) {
+            val glow = { x: Float ->
+                Brush.horizontalGradient(
+                    listOf(Color.White.copy(alpha = 0.4f), Color.White, Color.White.copy(alpha = 0.4f)),
+                    startX = x * 600f - 200f, endX = x * 600f + 60f,
+                )
+            }
+            Text(
+                "‹ rechazar", Modifier.weight(1f).alpha((1f - kotlin.math.abs(p) * 2f).coerceIn(0f, 1f)),
+                style = TextStyle(fontSize = 15.sp, brush = glow(1f - shine)), textAlign = TextAlign.Start,
+            )
+            Spacer(Modifier.width(knob))
+            Text(
+                "$acceptLabel ›", Modifier.weight(1f).alpha((1f - kotlin.math.abs(p) * 2f).coerceIn(0f, 1f)),
+                style = TextStyle(fontSize = 15.sp, brush = glow(shine)), textAlign = TextAlign.End,
+            )
+        }
+
+        // El círculo que se arrastra
+        val knobColor = when {
+            p > 0 -> lerp(Color.White, Palette.Green, p)
+            p < 0 -> lerp(Color.White, Palette.Red, -p)
+            else -> Color.White
+        }
         Box(
             Modifier
                 .offset { IntOffset(offset.value.roundToInt(), 0) }
-                .padding(pad)
                 .size(knob)
                 .clip(CircleShape)
-                .background(Palette.Green)
+                .background(knobColor)
                 .pointerInput(maxPx) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
                             scope.launch {
-                                if (!answered && offset.value > maxPx * 0.82f) {
-                                    answered = true
-                                    offset.animateTo(maxPx, tween(120))
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onAnswer()
-                                } else if (!answered) {
-                                    offset.animateTo(0f, spring(dampingRatio = 0.6f))
+                                if (done) return@launch
+                                when {
+                                    offset.value > maxPx * 0.8f -> {
+                                        done = true
+                                        offset.animateTo(maxPx, tween(120))
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onAnswer()
+                                    }
+                                    offset.value < -maxPx * 0.8f -> {
+                                        done = true
+                                        offset.animateTo(-maxPx, tween(120))
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onDecline()
+                                    }
+                                    else -> offset.animateTo(0f, spring(dampingRatio = 0.6f))
                                 }
                             }
                         },
-                        onDragCancel = { scope.launch { if (!answered) offset.animateTo(0f, spring(dampingRatio = 0.6f)) } },
+                        onDragCancel = { scope.launch { if (!done) offset.animateTo(0f, spring(dampingRatio = 0.6f)) } },
                         onHorizontalDrag = { change, delta ->
                             change.consume()
-                            if (!answered) scope.launch { offset.snapTo((offset.value + delta).coerceIn(0f, maxPx)) }
+                            if (!done) scope.launch { offset.snapTo((offset.value + delta).coerceIn(-maxPx, maxPx)) }
                         },
                     )
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Filled.Call, "Desliza para responder", tint = Color.White, modifier = Modifier.size(30.dp))
+            val iconTint = if (kotlin.math.abs(p) > 0.35f) Color.White else Color(0xFF2A2C31)
+            Icon(
+                if (p < -0.35f) Icons.Filled.CallEnd else Icons.Filled.Call,
+                "Desliza: derecha para aceptar, izquierda para rechazar",
+                tint = iconTint, modifier = Modifier.size(30.dp),
+            )
         }
     }
 }
