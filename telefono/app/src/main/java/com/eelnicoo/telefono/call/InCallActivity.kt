@@ -12,7 +12,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
@@ -409,6 +411,9 @@ private fun callBackground(): Brush {
  * A la derecha (verde) se acepta; a la izquierda (rojo) se rechaza.
  * Si se suelta antes de llegar al final, vuelve al centro (así no se coge sin querer).
  */
+/** Cuánta «inercia» se le supone al gesto al soltar (en segundos de recorrido a esa velocidad). */
+private const val PROJECTION_SECONDS = 0.2f
+
 @Composable
 private fun SwipeToAnswer(acceptLabel: String, onAnswer: () -> Unit, onDecline: () -> Unit) {
     val density = LocalDensity.current
@@ -476,31 +481,53 @@ private fun SwipeToAnswer(acceptLabel: String, onAnswer: () -> Unit, onDecline: 
                 .clip(CircleShape)
                 .background(knobColor)
                 .pointerInput(maxPx) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            scope.launch {
-                                if (done) return@launch
-                                when {
-                                    offset.value > maxPx * 0.8f -> {
-                                        done = true
-                                        offset.animateTo(maxPx, tween(120))
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onAnswer()
-                                    }
-                                    offset.value < -maxPx * 0.8f -> {
-                                        done = true
-                                        offset.animateTo(-maxPx, tween(120))
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onDecline()
-                                    }
-                                    else -> offset.animateTo(0f, spring(dampingRatio = 0.6f))
-                                }
+                    val tracker = VelocityTracker()
+                    var pos = 0f
+
+                    /**
+                     * Al soltar, como el «deslizar para apagar» del iPhone: se proyecta dónde
+                     * acabaría el círculo con la velocidad que llevaba el dedo. Si esa posición
+                     * llega al final, termina solo con ese impulso; si no, vuelve al centro.
+                     * Hace falta haberlo movido al menos un 25 % (un roce rápido no cuenta).
+                     */
+                    suspend fun settle(v: Float) {
+                        if (done) return
+                        offset.updateBounds(-maxPx, maxPx)
+                        val projected = pos + v * PROJECTION_SECONDS
+                        val minTravel = maxPx * 0.25f
+                        val glide = spring<Float>(dampingRatio = 1f, stiffness = Spring.StiffnessMedium)
+                        when {
+                            pos > minTravel && projected >= maxPx * 0.8f -> {
+                                done = true
+                                // El círculo termina solo el recorrido con la velocidad que llevaba
+                                offset.animateTo(maxPx, glide, initialVelocity = v.coerceAtLeast(0f))
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onAnswer()
                             }
+                            pos < -minTravel && projected <= -maxPx * 0.8f -> {
+                                done = true
+                                offset.animateTo(-maxPx, glide, initialVelocity = v.coerceAtMost(0f))
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onDecline()
+                            }
+                            else -> offset.animateTo(0f, spring(dampingRatio = 0.6f), initialVelocity = v)
+                        }
+                    }
+
+                    detectHorizontalDragGestures(
+                        onDragStart = { tracker.resetTracking(); pos = offset.value },
+                        onDragEnd = {
+                            val v = tracker.calculateVelocity().x
+                            scope.launch { settle(v) }
                         },
                         onDragCancel = { scope.launch { if (!done) offset.animateTo(0f, spring(dampingRatio = 0.6f)) } },
                         onHorizontalDrag = { change, delta ->
                             change.consume()
-                            if (!done) scope.launch { offset.snapTo((offset.value + delta).coerceIn(-maxPx, maxPx)) }
+                            if (!done) {
+                                pos = (pos + delta).coerceIn(-maxPx, maxPx)
+                                tracker.addPosition(change.uptimeMillis, Offset(pos, 0f))
+                                scope.launch { offset.snapTo(pos) }
+                            }
                         },
                     )
                 },
