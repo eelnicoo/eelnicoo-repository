@@ -65,6 +65,7 @@ import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -195,7 +196,11 @@ private fun CallScreen(onFinished: () -> Unit, onProximity: (Boolean) -> Unit) {
 
     val status = when {
         primary == null -> "Llamada finalizada"
-        primary.state == Call.STATE_RINGING -> if (calls.size > 1) "Llamada en espera entrante" else "Llamada de móvil"
+        primary.state == Call.STATE_RINGING -> when {
+            calls.size > 1 -> "Llamada en espera entrante"
+            primary.selfManaged -> "Llamada de ${primary.appName ?: "otra app"}"
+            else -> "Llamada de móvil"
+        }
         primary.state == Call.STATE_DIALING || primary.state == Call.STATE_CONNECTING -> "Llamando…"
         primary.state == Call.STATE_HOLDING -> "En espera"
         primary.state == Call.STATE_ACTIVE && primary.connectTime > 0 ->
@@ -291,6 +296,7 @@ private fun CallScreen(onFinished: () -> Unit, onProximity: (Boolean) -> Unit) {
                     onHide = { showKeypad = false },
                     onHangup = { CallManager.hangup(primary.call) },
                 )
+                primary.selfManaged -> VoipControls(primary)
                 else -> ActiveControls(
                     audio = audio,
                     call = primary,
@@ -540,6 +546,31 @@ private fun SwipeToAnswer(acceptLabel: String, onAnswer: () -> Unit, onDecline: 
                 tint = iconTint, modifier = Modifier.size(30.dp),
             )
         }
+    }
+}
+
+/**
+ * Llamada de otra app (WhatsApp...): el audio lo lleva esa app, así que aquí solo
+ * se puede colgar o saltar a su pantalla para el resto (altavoz, vídeo...).
+ */
+@Composable
+private fun VoipControls(call: UiCall) {
+    val ctx = LocalContext.current
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            "Llamada de ${call.appName ?: "otra app"}",
+            color = Color.White.copy(alpha = 0.75f), fontSize = 15.sp,
+        )
+        Spacer(Modifier.height(18.dp))
+        CircleAction(Icons.Filled.OpenInNew, "Abrir ${call.appName ?: "la app"}") {
+            call.appPackage?.let { pkg ->
+                ctx.packageManager.getLaunchIntentForPackage(pkg)?.let {
+                    runCatching { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+            }
+        }
+        Spacer(Modifier.height(36.dp))
+        CircleAction(Icons.Filled.CallEnd, "", size = 78.dp, background = Palette.Red) { CallManager.hangup(call.call) }
     }
 }
 

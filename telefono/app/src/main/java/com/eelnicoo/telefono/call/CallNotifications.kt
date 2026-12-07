@@ -88,7 +88,7 @@ object CallNotifications {
         val b = Notification.Builder(ctx, CH_INCOMING)
             .setSmallIcon(R.drawable.ic_stat_call)
             .setContentTitle(call.title)
-            .setContentText("Llamada entrante")
+            .setContentText(if (call.selfManaged) "Llamada de ${call.appName ?: "otra app"}" else "Llamada entrante")
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

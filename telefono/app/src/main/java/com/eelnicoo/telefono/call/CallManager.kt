@@ -15,9 +15,13 @@ data class UiCall(
     val connectTime: Long,
     val canHold: Boolean,
     val isIncoming: Boolean,
+    /** Llamada de otra app (WhatsApp...) que llega por el sistema de llamadas de Android. */
+    val selfManaged: Boolean = false,
+    val appPackage: String? = null,
+    val appName: String? = null,
 ) {
     val title get() = name?.takeIf { it.isNotBlank() }
-        ?: com.eelnicoo.telefono.data.Phonebook.format(number).ifBlank { "Número oculto" }
+        ?: com.eelnicoo.telefono.data.Phonebook.format(number).ifBlank { appName ?: "Número oculto" }
 }
 
 /** Estado compartido de las llamadas en curso entre el InCallService y las pantallas. */
@@ -33,17 +37,24 @@ object CallManager {
 
     val inCall: Boolean get() = _calls.value.isNotEmpty()
 
-    internal fun publish(list: List<Call>, names: Map<Call, String?>) {
+    internal fun publish(list: List<Call>, names: Map<Call, String?>, appNames: Map<String, String> = emptyMap()) {
         _calls.value = list.map { c ->
             val d = c.details
+            val self = d.hasProperty(Call.Details.PROPERTY_SELF_MANAGED)
+            val pkg = d.accountHandle?.componentName?.packageName
             UiCall(
                 call = c,
                 number = d.handle?.schemeSpecificPart.orEmpty(),
-                name = d.contactDisplayName?.takeIf { it.isNotBlank() } ?: names[c],
+                name = d.contactDisplayName?.takeIf { it.isNotBlank() }
+                    ?: names[c]
+                    ?: d.callerDisplayName?.takeIf { self && it.isNotBlank() },
                 state = d.state,
                 connectTime = d.connectTimeMillis,
                 canHold = d.can(Call.Details.CAPABILITY_HOLD) || d.can(Call.Details.CAPABILITY_SUPPORT_HOLD),
                 isIncoming = d.callDirection == Call.Details.DIRECTION_INCOMING,
+                selfManaged = self,
+                appPackage = if (self) pkg else null,
+                appName = if (self) pkg?.let { appNames[it] ?: it } else null,
             )
         }
     }

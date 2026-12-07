@@ -137,6 +137,9 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
     }
 
     var addNever by remember { mutableStateOf(false) }
+    // Fuera de los grupos: si no, se borraría al cambiar un ajuste
+    var voipStatus by remember { mutableStateOf<String?>(null) }
+    var voipBusy by remember { mutableStateOf(false) }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) prefs.recordCalls = true
     }
@@ -648,6 +651,57 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { AiManager.unloadNow() }) { Text("Liberar memoria ya") }
                         OutlinedButton(onClick = { AiJobs.runDigestNow(ctx) }) { Text("Preparar resumen") }
+                    }
+                }
+            }
+
+            // --- Experimental ---
+            item { Header("Experimental") }
+            item {
+                Group {
+                    fun check(enable: Boolean?) {
+                        voipBusy = true
+                        voipStatus = "Comprobando con Shizuku…"
+                        scope.launch {
+                            val msg = withContext(Dispatchers.IO) {
+                                val sb = StringBuilder()
+                                if (enable != null) {
+                                    val err = com.eelnicoo.telefono.call.VoipCalls.setPermission(ctx, enable)
+                                    if (err != null && enable) sb.append("No se pudo activar el permiso: ").append(err).append("\n")
+                                }
+                                val perm = com.eelnicoo.telefono.call.VoipCalls.permissionGranted(ctx)
+                                sb.append(if (perm) "✓ Permiso para ver llamadas de otras apps: activado" else "✗ Permiso para ver llamadas de otras apps: no activado").append("\n")
+                                sb.append(
+                                    when (com.eelnicoo.telefono.call.VoipCalls.whatsappIntegration()) {
+                                        com.eelnicoo.telefono.call.VoipCalls.Integration.YES -> "✓ WhatsApp avisa a Android de sus llamadas: deberían salir aquí"
+                                        com.eelnicoo.telefono.call.VoipCalls.Integration.NO -> "✗ WhatsApp no avisa a Android de sus llamadas: con WhatsApp no va a funcionar (con otras apps quizá sí)"
+                                        com.eelnicoo.telefono.call.VoipCalls.Integration.UNKNOWN -> "? No se ha podido mirar si WhatsApp avisa a Android (¿Shizuku en marcha?)"
+                                    }
+                                )
+                                sb.toString().trim()
+                            }
+                            voipStatus = msg
+                            voipBusy = false
+                        }
+                    }
+                    Toggle(
+                        "Llamadas de WhatsApp con esta pantalla",
+                        "Cuando te llamen por WhatsApp (u otra app que avise a Android), sale la pantalla de Teléfono por encima: deslizar para coger o colgar. Necesita Shizuku.",
+                        prefs.voipCalls,
+                    ) { on ->
+                        prefs.voipCalls = on
+                        check(on)
+                    }
+                    Text(
+                        "Límites: la pantalla y la notificación de WhatsApp siguen debajo (Android no deja quitarlas), suena el tono de WhatsApp, y el altavoz o el vídeo se manejan desde WhatsApp (botón «Abrir WhatsApp»). No se graban.",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    voipStatus?.let {
+                        Spacer(Modifier.height(6.dp))
+                        Text(it, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (prefs.voipCalls) {
+                        TextButton(enabled = !voipBusy, onClick = { check(true) }) { Text("Comprobar otra vez") }
                     }
                 }
             }

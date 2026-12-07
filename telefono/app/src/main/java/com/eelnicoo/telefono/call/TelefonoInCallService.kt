@@ -43,8 +43,25 @@ class TelefonoInCallService : InCallService() {
         super.onDestroy()
     }
 
+    /** Llamadas de otras apps (WhatsApp...) que se dejan pasar sin enseñarlas (opción apagada). */
+    private val ignored = HashSet<Call>()
+    private val appNames = HashMap<String, String>()
+
+    private fun isSelfManaged(c: Call) = c.details.hasProperty(Call.Details.PROPERTY_SELF_MANAGED)
+
+    /** Las llamadas que enseña la app: las normales, y las de otras apps si está la opción experimental. */
+    private val visibleCalls get() = calls.filter { it !in ignored }
+
     override fun onCallAdded(call: Call) {
         super.onCallAdded(call)
+        if (isSelfManaged(call)) {
+            if (!Prefs.get(this).voipCalls) { ignored += call; return }
+            call.details.accountHandle?.componentName?.packageName?.let { pkg ->
+                if (pkg !in appNames) appNames[pkg] = runCatching {
+                    packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+                }.getOrDefault(pkg)
+            }
+        }
         // Durante una llamada la IA no ocupa ni RAM ni CPU.
         AiManager.onCallStarted()
         // Si se graba con Shizuku, se arranca ya su proceso para que esté listo al descolgar.
@@ -64,8 +81,10 @@ class TelefonoInCallService : InCallService() {
         call.registerCallback(cb)
 
         if (call.details.state == Call.STATE_RINGING) {
-            val others = calls.any { it != call && it.details.state != Call.STATE_RINGING }
-            if (others) {
+            val others = visibleCalls.any { it != call && it.details.state != Call.STATE_RINGING }
+            if (isSelfManaged(call)) {
+                // El tono y la vibración los pone la propia app (WhatsApp); aquí solo la pantalla.
+            } else if (others) {
                 callWaitingBuzz()
             } else {
                 val silent = call.details.extras?.getBoolean(Call.EXTRA_SILENT_RINGING_REQUESTED) == true
@@ -79,17 +98,18 @@ class TelefonoInCallService : InCallService() {
 
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
+        if (ignored.remove(call)) return
         callbacks.remove(call)?.let { call.unregisterCallback(it) }
         val wasAnswered = answered.remove(call)
         val name = names.remove(call)
         val number = call.details.handle?.schemeSpecificPart.orEmpty()
         val connect = call.details.connectTimeMillis
         val seconds = if (connect > 0) (System.currentTimeMillis() - connect) / 1000 else 0
-        if (wasAnswered && seconds >= 15 && Prefs.get(this).postCallNotes) {
+        if (wasAnswered && seconds >= 15 && Prefs.get(this).postCallNotes && !isSelfManaged(call)) {
             CallNotifications.showPostCall(this, number, name, seconds)
         }
         refresh()
-        if (calls.isEmpty()) {
+        if (visibleCalls.isEmpty()) {
             CallRecorder.stop(this)
             if (CallRecorder.active.value == null) ShizukuRecorder.release()
             lastNotification = null
@@ -115,7 +135,7 @@ class TelefonoInCallService : InCallService() {
 
     /** Grabación automática según los ajustes (desconocidos / todas, menos los contactos excluidos). */
     private fun maybeAutoRecord(c: Call) {
-        if (CallRecorder.active.value != null) return
+        if (CallRecorder.active.value != null || isSelfManaged(c)) return
         val number = c.details.handle?.schemeSpecificPart.orEmpty()
         val isContact = names[c] != null || Phonebook.isContact(this, number)
         if (CallRecorder.shouldAutoRecord(this, number, isContact)) {
@@ -124,7 +144,7 @@ class TelefonoInCallService : InCallService() {
     }
 
     private fun refresh() {
-        CallManager.publish(calls, names)
+        CallManager.publish(visibleCalls, names, appNames)
         val list = CallManager.calls.value
         if (list.none { it.state == Call.STATE_RINGING }) ringer.stop()
         val primary = CallManager.primary(list)

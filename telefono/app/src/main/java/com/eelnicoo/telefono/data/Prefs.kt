@@ -119,6 +119,12 @@ class Prefs private constructor(context: Context) {
             sp.edit().putString("never_record", arr.toString()).apply(); bump()
         }
 
+    // --- Experimental ---
+    /** Enseñar con la pantalla de Teléfono las llamadas de otras apps (WhatsApp...). */
+    var voipCalls: Boolean
+        get() = bool("voip_calls", false)
+        set(v) = setBool("voip_calls", v)
+
     // --- IA local ---
     var modelPath: String?
         get() = sp.getString("model_path", null)

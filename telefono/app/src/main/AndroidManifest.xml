@@ -21,6 +21,8 @@
     <!-- Grabar llamadas (micrófono) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Experimental: ver las llamadas de otras apps (WhatsApp...). Se activa con Shizuku (appops). -->
+    <uses-permission android:name="android.permission.MANAGE_ONGOING_CALLS" tools:ignore="ProtectedPermissions" />
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
@@ -87,6 +89,8 @@
             <meta-data android:name="android.telecom.IN_CALL_SERVICE_UI" android:value="true" />
             <!-- El timbre (tono + vibración) lo pone la app, no el sistema -->
             <meta-data android:name="android.telecom.IN_CALL_SERVICE_RINGING" android:value="true" />
+            <!-- Experimental: recibir también las llamadas de apps como WhatsApp (necesita MANAGE_ONGOING_CALLS) -->
+            <meta-data android:name="android.telecom.INCLUDE_SELF_MANAGED_CALLS" android:value="true" />
             <intent-filter>
                 <action android:name="android.telecom.InCallService" />
             </intent-filter>

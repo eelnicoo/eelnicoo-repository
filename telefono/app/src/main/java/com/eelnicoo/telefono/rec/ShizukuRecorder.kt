@@ -331,6 +331,25 @@ object ShizukuRecorder {
         service = null
     }
 
+    /**
+     * Ejecuta un comando de shell con los permisos de ADB y devuelve lo que escribe
+     * (o null si Shizuku no está listo). Llamar fuera del hilo principal.
+     */
+    fun shell(command: String, timeoutMs: Long = 10000): String? {
+        if (refresh() == Status.NOT_RUNNING || refresh() == Status.NO_PERMISSION) return null
+        val p = runCatching { newProcess("sh", "-c", command) }.getOrNull() ?: return null
+        val out = StringBuilder()
+        val t = Thread {
+            runCatching { p.inputStream.bufferedReader().forEachLine { out.appendLine(it) } }
+        }.apply { start() }
+        val e = Thread {
+            runCatching { p.errorStream.bufferedReader().forEachLine { synchronized(out) { out.appendLine(it) } } }
+        }.apply { start() }
+        t.join(timeoutMs); e.join(500)
+        runCatching { p.destroy() }
+        return synchronized(out) { out.toString() }
+    }
+
     /** Para el botón «Probar Shizuku» de Ajustes. Llamar fuera del hilo principal. */
     fun diagnose(): String {
         when (refresh()) {
