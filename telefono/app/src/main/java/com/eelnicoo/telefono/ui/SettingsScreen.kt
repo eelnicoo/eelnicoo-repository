@@ -328,6 +328,46 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                             Text("Abrir Sonido y vibración")
                         }
                     }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    // --- Notificaciones ---
+                    val listenerOn = remember(activity.resumeTick.intValue) { com.eelnicoo.telefono.call.CallerPhotos.accessGranted(ctx) }
+                    val sysNotifOff = remember(activity.resumeTick.intValue) { com.eelnicoo.telefono.ring.NotificationVibes.systemNotificationVibrationOff(ctx) }
+                    Toggle(
+                        "Vibración propia en notificaciones",
+                        "Al llegar una notificación: un pulso de 1 s que empieza casi sin notarse, sube y se apaga poco a poco",
+                        prefs.notificationVibration,
+                    ) { prefs.notificationVibration = it }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { com.eelnicoo.telefono.ring.NotificationVibes.play(ctx) }) { Text("Probar") }
+                    }
+                    if (prefs.notificationVibration) {
+                        if (!listenerOn) {
+                            Text(
+                                "Falta el acceso a notificaciones para que la app las vea.",
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                            )
+                            TextButton(onClick = {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+                                            Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                                            android.content.ComponentName(ctx, com.eelnicoo.telefono.call.CallerPhotoListener::class.java).flattenToString(),
+                                        )
+                                    )
+                                }.onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } }
+                            }) { Text("Dar acceso a notificaciones") }
+                        }
+                        if (sysNotifOff != true) {
+                            Text(
+                                "Apaga «Vibración de notificaciones» en los ajustes del sistema (Sonido y vibración › Vibración y respuesta táctil); si no, vibrará dos veces: la del sistema y esta.",
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
+                            )
+                            TextButton(onClick = { runCatching { ctx.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS)) } }) {
+                                Text("Abrir Sonido y vibración")
+                            }
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
                     Toggle("Vibrar en modo sonido", "Suena y vibra a la vez", prefs.vibrateWhenRinging) { prefs.vibrateWhenRinging = it }
                     Toggle("Vibrar en modo vibración", "Cuando el móvil está en vibración", prefs.vibrateWhenSilent) { prefs.vibrateWhenSilent = it }
                     Toggle("Boca abajo para silenciar", "Gira el móvil mientras suena y se calla", prefs.flipToSilence) { prefs.flipToSilence = it }

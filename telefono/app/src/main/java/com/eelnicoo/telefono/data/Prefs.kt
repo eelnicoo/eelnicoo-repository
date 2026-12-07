@@ -58,6 +58,11 @@ class Prefs private constructor(context: Context) {
         get() = bool("hd_vibration", false)
         set(v) = setBool("hd_vibration", v)
 
+    /** Vibración propia (sube y baja en ~1 s) para las notificaciones de las apps. */
+    var notificationVibration: Boolean
+        get() = bool("notif_vibration", false)
+        set(v) = setBool("notif_vibration", v)
+
     var flipToSilence: Boolean
         get() = bool("flip_silence", true)
         set(v) = setBool("flip_silence", v)

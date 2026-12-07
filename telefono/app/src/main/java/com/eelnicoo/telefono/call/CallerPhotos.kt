@@ -62,7 +62,10 @@ class CallerPhotoListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        sbn?.let { handle(it) }
+        sbn ?: return
+        handle(sbn)
+        // Vibración propia de notificaciones (si está activada en Ajustes)
+        runCatching { com.eelnicoo.telefono.ring.NotificationVibes.onPosted(this, sbn) }
     }
 
     private fun handle(sbn: StatusBarNotification) {
