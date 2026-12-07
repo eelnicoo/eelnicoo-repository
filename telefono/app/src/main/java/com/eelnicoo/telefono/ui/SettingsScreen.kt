@@ -334,7 +334,7 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                     val sysNotifOff = remember(activity.resumeTick.intValue) { com.eelnicoo.telefono.ring.NotificationVibes.systemNotificationVibrationOff(ctx) }
                     Toggle(
                         "Vibración propia en notificaciones",
-                        "Al llegar una notificación: un zumbido muy corto y flojito, que sube y se apaga enseguida",
+                        "Al llegar una notificación: un zumbido muy corto pero fuerte, que se corta enseguida",
                         prefs.notificationVibration,
                     ) { prefs.notificationVibration = it }
                     Row(verticalAlignment = Alignment.CenterVertically) {
