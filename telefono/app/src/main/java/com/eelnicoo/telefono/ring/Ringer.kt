@@ -201,7 +201,12 @@ class Ringer(private val context: Context) {
                 val freqs = frequencyPair(v)
                 val once = if (freqs != null) {
                     val (aguda, grave) = freqs
-                    fun hz(sharp: Float) = if (sharp >= 0.5f) aguda else grave
+                    // Agudeza → frecuencia: de la de los golpes (grave) a la de las agudas, sin saltos,
+                    // para que la aguda que «se tambalea» baje y suba de tono suave.
+                    fun hz(sharp: Float): Float {
+                        val k = ((sharp - VibrationPatterns.GRAVE) / (VibrationPatterns.AGUDA - VibrationPatterns.GRAVE)).coerceIn(0f, 1f)
+                        return grave + (aguda - grave) * k
+                    }
                     val b = VibrationEffect.WaveformEnvelopeBuilder().setInitialFrequencyHz(hz(env.first().sharpness))
                     pts.forEach { (i, sh, d) -> b.addControlPoint(i, hz(sh), d) }
                     b.build()
