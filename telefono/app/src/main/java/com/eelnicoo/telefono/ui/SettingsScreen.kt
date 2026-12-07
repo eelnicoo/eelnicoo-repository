@@ -50,6 +50,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import kotlin.math.roundToInt
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -339,8 +340,25 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                     ) { prefs.notificationVibration = it }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { com.eelnicoo.telefono.ring.NotificationVibes.play(ctx) }) { Text("Probar") }
+                        if (prefs.notificationVibration && listenerOn) {
+                            TextButton(onClick = { com.eelnicoo.telefono.ring.NotificationVibes.postTest(ctx) }) { Text("Probar con sonido") }
+                        }
                     }
                     if (prefs.notificationVibration) {
+                        Text("A la vez que el sonido: espera ${prefs.notificationVibrationDelay} ms", style = MaterialTheme.typography.titleMedium)
+                        var delaySlider by remember { mutableFloatStateOf(prefs.notificationVibrationDelay.toFloat()) }
+                        Slider(
+                            value = delaySlider, onValueChange = { delaySlider = it },
+                            onValueChangeFinished = {
+                                prefs.notificationVibrationDelay = (delaySlider / 50).roundToInt() * 50
+                                if (listenerOn) com.eelnicoo.telefono.ring.NotificationVibes.postTest(ctx)
+                            },
+                            valueRange = 0f..800f, steps = 15,
+                        )
+                        Text(
+                            "Si vibra antes de que suene, súbelo; si vibra después, bájalo. Al soltar, llega una notificación de prueba. En modo vibración no espera.",
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         if (!listenerOn) {
                             Text(
                                 "Falta el acceso a notificaciones para que la app las vea.",

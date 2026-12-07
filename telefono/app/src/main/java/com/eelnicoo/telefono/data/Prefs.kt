@@ -58,10 +58,15 @@ class Prefs private constructor(context: Context) {
         get() = bool("hd_vibration", false)
         set(v) = setBool("hd_vibration", v)
 
-    /** Vibración propia (sube y baja en ~1 s) para las notificaciones de las apps. */
+    /** Vibración propia (un zumbido corto) para las notificaciones de las apps. */
     var notificationVibration: Boolean
         get() = bool("notif_vibration", false)
         set(v) = setBool("notif_vibration", v)
+
+    /** Cuánto espera la vibración de notificaciones para ir a la vez que su sonido (ms). */
+    var notificationVibrationDelay: Int
+        get() = sp.getInt("notif_vib_delay", 300)
+        set(v) { sp.edit().putInt("notif_vib_delay", v).apply(); bump() }
 
     var flipToSilence: Boolean
         get() = bool("flip_silence", true)

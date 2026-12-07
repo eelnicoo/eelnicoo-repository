@@ -1,6 +1,7 @@
 package com.eelnicoo.telefono.ring
 
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioManager
@@ -12,6 +13,9 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import com.eelnicoo.telefono.R
 import com.eelnicoo.telefono.data.Prefs
 
 /**
@@ -96,14 +100,49 @@ object NotificationVibes {
         v.vibrate(effect(v, Prefs.get(ctx).vibrationIntensity), VibrationAttributes.createForUsage(usage))
     }
 
+    /** Canal de la notificación de prueba: suena como una normal y la app vibra con ella. */
+    private const val TEST_CHANNEL = "prueba_vibracion"
+
+    /** Manda una notificación de prueba con sonido, para ajustar el retraso de la vibración. */
+    fun postTest(ctx: Context) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(TEST_CHANNEL, "Prueba de vibración", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Para probar que la vibración va a la vez que el sonido"
+                setSound(
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
+                )
+                enableVibration(false)
+            }
+        )
+        runCatching {
+            nm.notify(
+                4242,
+                Notification.Builder(ctx, TEST_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_stat_note)
+                    .setContentTitle("Prueba de vibración")
+                    .setContentText("¿Van a la vez el sonido y la vibración?")
+                    .setTimeoutAfter(5000)
+                    .setAutoCancel(true)
+                    .build(),
+            )
+        }
+    }
+
+    private val handler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+
     /** Decide si esta notificación «vibraría» y, si es así, vibra. La llama el servicio de notificaciones. */
     fun onPosted(listener: NotificationListenerService, sbn: StatusBarNotification) {
         val ctx = listener
         if (!Prefs.get(ctx).notificationVibration) return
         val n = sbn.notification
+        val test = sbn.packageName == ctx.packageName && n.channelId == TEST_CHANNEL
         val update = !seen.add(sbn.key)
         if (seen.size > 300) seen.remove(seen.first())
         when {
+            test -> {}
             sbn.packageName == ctx.packageName -> return
             sbn.isOngoing -> return
             n.category == Notification.CATEGORY_CALL -> return
@@ -111,17 +150,24 @@ object NotificationVibes {
             update && n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0 -> return
         }
         // Igual que el sistema: en silencio no vibra; con No molestar, solo lo que se permita.
-        if (ctx.getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_SILENT) return
+        val audio = ctx.getSystemService(AudioManager::class.java)
+        if (audio.ringerMode == AudioManager.RINGER_MODE_SILENT) return
         val r = NotificationListenerService.Ranking()
-        if (runCatching { listener.currentRanking.getRanking(sbn.key, r) }.getOrDefault(false)) {
+        val ranked = runCatching { listener.currentRanking.getRanking(sbn.key, r) }.getOrDefault(false)
+        if (ranked) {
             if (!r.matchesInterruptionFilter()) return
             if (r.importance < NotificationManager.IMPORTANCE_DEFAULT) return
-            if (r.channel?.shouldVibrate() == false && r.channel?.vibrationPattern == null) return
+            if (!test && r.channel?.shouldVibrate() == false && r.channel?.vibrationPattern == null) return
         }
         // Varias notificaciones de golpe: una sola vibración
         val now = SystemClock.elapsedRealtime()
         if (now - last < 1500) return
         last = now
-        play(ctx)
+        // Si va a sonar, el sonido tarda un poco en salir: se espera para vibrar a la vez.
+        val sounds = audio.ringerMode == AudioManager.RINGER_MODE_NORMAL &&
+            audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION) > 0 &&
+            (!ranked || r.channel?.sound != null)
+        val delay = if (sounds) Prefs.get(ctx).notificationVibrationDelay.toLong() else 0L
+        if (delay <= 0) play(ctx) else handler.postDelayed({ play(ctx.applicationContext) }, delay)
     }
 }
