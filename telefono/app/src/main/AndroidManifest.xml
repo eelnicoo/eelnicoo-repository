@@ -26,6 +26,15 @@
 
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
+    <!-- Para ver el nombre y el logo de las apps de llamadas (WhatsApp...) -->
+    <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <intent>
+            <action android:name="android.telecom.ConnectionService" />
+        </intent>
+    </queries>
+
     <application
         android:name=".TelefonoApp"
         android:allowBackup="false"
@@ -127,6 +136,17 @@
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/recorder_accessibility" />
+        </service>
+
+        <!-- Experimental: coger la foto de quien llama de la notificación de llamada de WhatsApp -->
+        <service
+            android:name=".call.CallerPhotoListener"
+            android:exported="true"
+            android:label="Teléfono · fotos de quien llama"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
         </service>
 
         <!-- Shizuku: por aquí le llega a la app la conexión con Shizuku -->

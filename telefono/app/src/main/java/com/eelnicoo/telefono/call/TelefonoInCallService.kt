@@ -57,9 +57,7 @@ class TelefonoInCallService : InCallService() {
         if (isSelfManaged(call)) {
             if (!Prefs.get(this).voipCalls) { ignored += call; return }
             call.details.accountHandle?.componentName?.packageName?.let { pkg ->
-                if (pkg !in appNames) appNames[pkg] = runCatching {
-                    packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-                }.getOrDefault(pkg)
+                if (pkg !in appNames) appNames[pkg] = VoipCalls.appLabel(this, pkg)
             }
         }
         // Durante una llamada la IA no ocupa ni RAM ni CPU.
@@ -83,7 +81,9 @@ class TelefonoInCallService : InCallService() {
         if (call.details.state == Call.STATE_RINGING) {
             val others = visibleCalls.any { it != call && it.details.state != Call.STATE_RINGING }
             if (isSelfManaged(call)) {
-                // El tono y la vibración los pone la propia app (WhatsApp); aquí solo la pantalla.
+                // El tono y la vibración los pone la propia app (WhatsApp); aquí solo la pantalla,
+                // y se intenta abrir ya para que quede por encima de la suya.
+                showCallScreen()
             } else if (others) {
                 callWaitingBuzz()
             } else {
@@ -110,6 +110,7 @@ class TelefonoInCallService : InCallService() {
         }
         refresh()
         if (visibleCalls.isEmpty()) {
+            CallerPhotos.clear()
             CallRecorder.stop(this)
             if (CallRecorder.active.value == null) ShizukuRecorder.release()
             lastNotification = null

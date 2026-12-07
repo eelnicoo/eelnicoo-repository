@@ -702,6 +702,31 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                     }
                     if (prefs.voipCalls) {
                         TextButton(enabled = !voipBusy, onClick = { check(true) }) { Text("Comprobar otra vez") }
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                        val photoAccess = remember(activity.resumeTick.intValue) { com.eelnicoo.telefono.call.CallerPhotos.accessGranted(ctx) }
+                        Text("Foto de perfil de WhatsApp", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            if (photoAccess) "✓ Activado: sale la foto de quien te llama por WhatsApp."
+                            else "Android no pasa la foto con la llamada, pero WhatsApp la pone en su notificación. Con «acceso a notificaciones», la app la coge de ahí (solo mira las de llamada de WhatsApp y no guarda nada).",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (photoAccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (!photoAccess) {
+                            TextButton(onClick = {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+                                            Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                                            android.content.ComponentName(ctx, com.eelnicoo.telefono.call.CallerPhotoListener::class.java).flattenToString(),
+                                        )
+                                    )
+                                }.onFailure { runCatching { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } }
+                            }) { Text("Dar acceso a notificaciones") }
+                            Text(
+                                "Si sale gris: Ajustes › Apps › Teléfono › ⋮ › «Permitir ajustes restringidos».",
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

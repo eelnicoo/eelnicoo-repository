@@ -19,6 +19,21 @@ object VoipCalls {
 
     enum class Integration { YES, NO, UNKNOWN }
 
+    private val KNOWN = mapOf(
+        "com.whatsapp" to "WhatsApp",
+        "com.whatsapp.w4b" to "WhatsApp Business",
+        "org.telegram.messenger" to "Telegram",
+        "org.thoughtcrime.securesms" to "Signal",
+        "com.google.android.apps.tachyon" to "Meet",
+    )
+
+    /** Nombre de la app de llamadas («WhatsApp»), aunque Android no deje leerlo. */
+    fun appLabel(ctx: Context, pkg: String): String = runCatching {
+        ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString()
+    }.getOrNull()?.takeIf { it.isNotBlank() && it != pkg } ?: KNOWN[pkg] ?: pkg
+
+    fun isWhatsApp(pkg: String?) = pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b"
+
     fun permissionGranted(ctx: Context): Boolean = runCatching {
         val ops = ctx.getSystemService(AppOpsManager::class.java)
         ops.unsafeCheckOpNoThrow(OP, Process.myUid(), ctx.packageName) == AppOpsManager.MODE_ALLOWED

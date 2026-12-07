@@ -33,6 +33,8 @@ import kotlin.math.roundToInt
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -218,18 +220,33 @@ private fun CallScreen(onFinished: () -> Unit, onProximity: (Boolean) -> Unit) {
             val ringing = primary?.state == Call.STATE_RINGING
             val pulse = rememberInfiniteTransition(label = "pulso")
             val s by pulse.animateFloat(1f, if (ringing) 1.06f else 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "s")
-            Avatar(
-                lastTitle.ifBlank { "?" },
-                remember(primary?.number) { Phonebook.lookupPhoto(ctx, primary?.number) },
-                112.dp, Modifier.scale(s),
-            )
+            // Foto de WhatsApp (si hay acceso a notificaciones) o la del contacto
+            val photos by CallerPhotos.photos.collectAsState()
+            val voipPhoto = primary?.takeIf { it.selfManaged }?.appPackage?.let { photos[it] }
+            if (voipPhoto != null) {
+                androidx.compose.foundation.Image(
+                    voipPhoto, null,
+                    Modifier.size(112.dp).scale(s).clip(CircleShape),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                )
+            } else {
+                Avatar(
+                    lastTitle.ifBlank { "?" },
+                    remember(primary?.number) { Phonebook.lookupPhoto(ctx, primary?.number) },
+                    112.dp, Modifier.scale(s),
+                )
+            }
             Spacer(Modifier.height(20.dp))
             Text(
                 lastTitle, color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(6.dp))
-            Text(status, color = Color.White.copy(alpha = 0.65f), fontSize = 17.sp)
+            if (primary?.selfManaged == true && primary.state == Call.STATE_RINGING && calls.size == 1) {
+                AppBadge(primary)
+            } else {
+                Text(status, color = Color.White.copy(alpha = 0.65f), fontSize = 17.sp)
+            }
             if (primary?.name != null && primary.number.isNotBlank()) {
                 Text(Phonebook.format(primary.number), color = Color.White.copy(alpha = 0.45f), fontSize = 14.sp)
             }
@@ -322,7 +339,18 @@ private fun CallScreen(onFinished: () -> Unit, onProximity: (Boolean) -> Unit) {
                             CallManager.reject(primary.call)
                             (ctx as? InCallActivity)?.afterUnlock {
                                 val body = if (reply.endsWith("…")) "" else reply
-                                ctx.startActivity(
+                                val pkg = primary.appPackage
+                                val viaWhatsApp = primary.selfManaged && VoipCalls.isWhatsApp(pkg) &&
+                                    number.any { it.isDigit() }
+                                val sent = viaWhatsApp && runCatching {
+                                    // Llamada de WhatsApp: el mensaje va por WhatsApp, al chat de esa persona
+                                    val phone = number.filter { it.isDigit() }
+                                    ctx.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://api.whatsapp.com/send?phone=$phone&text=${Uri.encode(body)}"))
+                                            .setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }.isSuccess
+                                if (!sent) ctx.startActivity(
                                     Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number"))
                                         .putExtra("sms_body", body).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 )
@@ -549,6 +577,24 @@ private fun SwipeToAnswer(acceptLabel: String, onAnswer: () -> Unit, onDecline: 
     }
 }
 
+/** Logo de la app de llamadas (WhatsApp...) y su nombre al lado. */
+@Composable
+private fun AppBadge(call: UiCall) {
+    val ctx = LocalContext.current
+    val icon = remember(call.appPackage) {
+        call.appPackage?.let { pkg ->
+            runCatching { ctx.packageManager.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap() }.getOrNull()
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) {
+            androidx.compose.foundation.Image(icon, null, Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(call.appName ?: "Otra app", color = Color.White.copy(alpha = 0.85f), fontSize = 17.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
 /**
  * Llamada de otra app (WhatsApp...): el audio lo lleva esa app, así que aquí solo
  * se puede colgar o saltar a su pantalla para el resto (altavoz, vídeo...).
@@ -557,10 +603,7 @@ private fun SwipeToAnswer(acceptLabel: String, onAnswer: () -> Unit, onDecline: 
 private fun VoipControls(call: UiCall) {
     val ctx = LocalContext.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            "Llamada de ${call.appName ?: "otra app"}",
-            color = Color.White.copy(alpha = 0.75f), fontSize = 15.sp,
-        )
+        AppBadge(call)
         Spacer(Modifier.height(18.dp))
         CircleAction(Icons.Filled.OpenInNew, "Abrir ${call.appName ?: "la app"}") {
             call.appPackage?.let { pkg ->
