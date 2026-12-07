@@ -15,34 +15,38 @@ import android.service.notification.StatusBarNotification
 import com.eelnicoo.telefono.data.Prefs
 
 /**
- * Vibración propia para las notificaciones: un pulso de ~1 s que empieza casi
- * imperceptible, sube rápido y se apaga poco a poco.
+ * Vibración propia para las notificaciones: un zumbido corto (~0,3 s) y flojito,
+ * que sube rápido y se apaga enseguida.
  *
  * Android no deja cambiar la vibración de las notificaciones de otras apps, así
  * que la app las «ve» con su servicio de notificaciones y vibra ella. Hay que
  * apagar la vibración de notificaciones del sistema para que no vibre dos veces.
  */
 object NotificationVibes {
-    private const val RISE_MS = 420L
-    private const val PEAK_MS = 90L
-    private const val FALL_MS = 490L
+    // Un zumbido corto y flojito (~0,3 s): sube rápido, un instante arriba y se apaga.
+    private const val RISE_MS = 100L
+    private const val PEAK_MS = 50L
+    private const val FALL_MS = 150L
+    /** Fuerza máxima del zumbido (de 0 a 1): a la mitad, para que se note poco. */
+    private const val PEAK = 0.47f
     private var last = 0L
     private val seen = LinkedHashSet<String>()
 
-    /** La forma: (duración, fuerza 0-255) en tramos de 25 ms para los móviles sin envolventes. */
+    /** La forma en tramos de 25 ms, para los móviles sin envolventes. */
     private fun waveform(intensity: Int): Pair<LongArray, IntArray> {
         val f = intensity.coerceIn(10, 100) / 100f
+        val top = (255 * PEAK).toInt()
         val t = ArrayList<Long>(); val a = ArrayList<Int>()
         val rise = (RISE_MS / 25).toInt()
         for (i in 0 until rise) {
             val x = (i + 1f) / rise
-            t += 25L; a += (20 + 205 * x * x).toInt() // casi nada al principio, y sube cada vez más rápido
+            t += 25L; a += (top * (0.25f + 0.75f * x * x)).toInt()
         }
-        t += PEAK_MS; a += 225
+        t += PEAK_MS; a += top
         val fall = (FALL_MS / 25).toInt()
         for (i in 0 until fall) {
             val x = (i + 1f) / fall
-            t += 25L; a += (225 * (1f - x) * (1f - x * 0.35f)).toInt().coerceAtLeast(8) // baja poco a poco
+            t += 25L; a += (top * (1f - x) * (1f - x * 0.4f)).toInt().coerceAtLeast(6)
         }
         return t.toLongArray() to IntArray(a.size) { (a[it] * f).toInt().coerceIn(1, 255) }
     }
@@ -52,18 +56,18 @@ object NotificationVibes {
             runCatching {
                 val f = intensity.coerceIn(10, 100) / 100f
                 return VibrationEffect.BasicEnvelopeBuilder()
-                    .setInitialSharpness(0.5f)
-                    .addControlPoint(0.06f * f, 0.5f, 60)      // arranca casi sin notarse
-                    .addControlPoint(0.9f * f, 0.55f, RISE_MS - 60) // sube
-                    .addControlPoint(0.9f * f, 0.55f, PEAK_MS)
-                    .addControlPoint(0.25f * f, 0.5f, FALL_MS - 140) // baja poco a poco
-                    .addControlPoint(0f, 0.5f, 140)
+                    .setInitialSharpness(0.6f)
+                    .addControlPoint(0.12f * f, 0.6f, 30)          // arranca flojito
+                    .addControlPoint(PEAK * f, 0.6f, RISE_MS - 30)  // sube rápido
+                    .addControlPoint(PEAK * f, 0.6f, PEAK_MS)
+                    .addControlPoint(0.12f * f, 0.6f, FALL_MS - 40) // y se apaga
+                    .addControlPoint(0f, 0.6f, 40)
                     .build()
             }
         }
         val (t, a) = waveform(intensity)
         return if (v.hasAmplitudeControl()) VibrationEffect.createWaveform(t, a, -1)
-        else VibrationEffect.createOneShot(RISE_MS / 2 + PEAK_MS + FALL_MS / 2, VibrationEffect.DEFAULT_AMPLITUDE)
+        else VibrationEffect.createOneShot(RISE_MS / 2 + PEAK_MS, VibrationEffect.DEFAULT_AMPLITUDE)
     }
 
     /** ¿Está apagada la vibración de notificaciones del sistema? (null si no se sabe) */
