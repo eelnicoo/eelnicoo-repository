@@ -751,7 +751,7 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                         check(on)
                     }
                     Text(
-                        "Límites: la pantalla y la notificación de WhatsApp siguen debajo (Android no deja quitarlas), suena el tono de WhatsApp, y el altavoz o el vídeo se manejan desde WhatsApp (botón «Abrir WhatsApp»). No se graban.",
+                        "Límites: la pantalla y la notificación de WhatsApp siguen debajo (Android no deja quitarlas), suena el tono de WhatsApp, y el vídeo y el resto se manejan desde WhatsApp (toca «WhatsApp» debajo del número). No se graban.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     voipStatus?.let {

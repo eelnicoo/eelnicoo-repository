@@ -62,12 +62,13 @@ import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dialpad
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -200,7 +201,7 @@ private fun CallScreen(onFinished: () -> Unit, onProximity: (Boolean) -> Unit) {
         primary == null -> "Llamada finalizada"
         primary.state == Call.STATE_RINGING -> when {
             calls.size > 1 -> "Llamada en espera entrante"
-            primary.selfManaged -> "Llamada de ${primary.appName ?: "otra app"}"
+            primary.selfManaged -> "Llamada de voz"
             else -> "Llamada de móvil"
         }
         primary.state == Call.STATE_DIALING || primary.state == Call.STATE_CONNECTING -> "Llamando…"
@@ -242,13 +243,17 @@ private fun CallScreen(onFinished: () -> Unit, onProximity: (Boolean) -> Unit) {
                 textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(6.dp))
-            if (primary?.selfManaged == true && primary.state == Call.STATE_RINGING && calls.size == 1) {
-                AppBadge(primary)
-            } else {
-                Text(status, color = Color.White.copy(alpha = 0.65f), fontSize = 17.sp)
-            }
+            Text(status, color = Color.White.copy(alpha = 0.65f), fontSize = 17.sp)
             if (primary?.name != null && primary.number.isNotBlank()) {
                 Text(Phonebook.format(primary.number), color = Color.White.copy(alpha = 0.45f), fontSize = 14.sp)
+            }
+            // Llamada de WhatsApp...: su logo y nombre justo debajo; al tocarlo se abre su pantalla de llamada
+            if (primary?.selfManaged == true) {
+                Spacer(Modifier.height(10.dp))
+                AppBadge(
+                    primary,
+                    onClick = if (primary.state == Call.STATE_RINGING) null else ({ openVoipApp(ctx, primary) }),
+                )
             }
             val rec by CallRecorder.active.collectAsState()
             val silenced by CallRecorder.silenced.collectAsState()
@@ -577,27 +582,43 @@ private fun SwipeToAnswer(acceptLabel: String, onAnswer: () -> Unit, onDecline: 
     }
 }
 
-/** Logo de la app de llamadas (WhatsApp...) y su nombre al lado. */
+/** Logo de la app de llamadas (WhatsApp...) y su nombre al lado; si se puede tocar, abre su pantalla de llamada. */
 @Composable
-private fun AppBadge(call: UiCall) {
+private fun AppBadge(call: UiCall, onClick: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val icon = remember(call.appPackage) {
         call.appPackage?.let { pkg ->
             runCatching { ctx.packageManager.getApplicationIcon(pkg).toBitmap(96, 96).asImageBitmap() }.getOrNull()
         }
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    var m = Modifier.clip(RoundedCornerShape(50))
+    if (onClick != null) m = m.background(Color.White.copy(alpha = 0.12f)).clickable(onClick = onClick)
+    Row(m.padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
-            androidx.compose.foundation.Image(icon, null, Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)))
+            androidx.compose.foundation.Image(icon, null, Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)))
             Spacer(Modifier.width(8.dp))
         }
-        Text(call.appName ?: "Otra app", color = Color.White.copy(alpha = 0.85f), fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        Text(call.appName ?: "Otra app", color = Color.White.copy(alpha = 0.9f), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        if (onClick != null) {
+            Spacer(Modifier.width(4.dp))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/** Abre la pantalla de llamada de WhatsApp (o la app, si no se puede) y deja de ponerse delante. */
+private fun openVoipApp(ctx: android.content.Context, call: UiCall) {
+    CallManager.userOpenedVoipApp = true
+    val pkg = call.appPackage ?: return
+    if (CallerPhotos.openCallScreen(pkg)) return
+    ctx.packageManager.getLaunchIntentForPackage(pkg)?.let {
+        runCatching { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 }
 
 /**
- * Llamada de otra app (WhatsApp...): el audio lo lleva esa app, así que aquí solo
- * se puede colgar o saltar a su pantalla para el resto (altavoz, vídeo...).
+ * Llamada de otra app (WhatsApp...): el audio lo lleva esa app. Como en el iPhone:
+ * silenciar, altavoz y vídeo (que pasa a la pantalla de WhatsApp para encender la cámara).
  */
 @Composable
 private fun VoipControls(call: UiCall) {
@@ -606,20 +627,10 @@ private fun VoipControls(call: UiCall) {
     val muted = audio?.isMuted == true
     val speaker = audio?.route == CallAudioState.ROUTE_SPEAKER
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        AppBadge(call)
-        Spacer(Modifier.height(22.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             CircleAction(Icons.Filled.MicOff, "Silenciar", active = muted) { CallManager.setMuted(!muted) }
             CircleAction(Icons.AutoMirrored.Filled.VolumeUp, "Altavoz", active = speaker) { CallManager.setSpeaker(!speaker) }
-            CircleAction(Icons.Filled.OpenInNew, "Abrir ${call.appName ?: "app"}") {
-                // A partir de aquí, Teléfono ya no se vuelve a poner delante
-                CallManager.userOpenedVoipApp = true
-                call.appPackage?.let { pkg ->
-                    ctx.packageManager.getLaunchIntentForPackage(pkg)?.let {
-                        runCatching { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    }
-                }
-            }
+            CircleAction(Icons.Filled.Videocam, "Vídeo") { openVoipApp(ctx, call) }
         }
         Spacer(Modifier.height(36.dp))
         CircleAction(Icons.Filled.CallEnd, "", size = 78.dp, background = Palette.Red) { CallManager.hangup(call.call) }

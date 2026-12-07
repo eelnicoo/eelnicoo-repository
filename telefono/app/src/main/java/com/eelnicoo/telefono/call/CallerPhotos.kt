@@ -45,6 +45,23 @@ object CallerPhotos {
         if (callNotifs[sbn.packageName]?.first == sbn.key) callNotifs.remove(sbn.packageName)
     }
 
+    /** Abre la pantalla de llamada de la app (lo que hace tocar su notificación de llamada). */
+    fun openCallScreen(pkg: String): Boolean {
+        val n = callNotifs[pkg]?.second ?: return false
+        val pi = n.contentIntent ?: n.fullScreenIntent ?: return false
+        return sendAllowed(pi)
+    }
+
+    private fun sendAllowed(pi: PendingIntent): Boolean {
+        @Suppress("DEPRECATION")
+        val opts = ActivityOptions.makeBasic()
+            .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+            .toBundle()
+        return runCatching { pi.send(null, 0, null, null, null, null, opts); true }
+            .onFailure { android.util.Log.w("CallerPhotos", "No se pudo usar la notificación de llamada", it) }
+            .getOrDefault(false)
+    }
+
     private val HANG_UP = Regex("colgar|finalizar|terminar|cortar|hang ?up|end call|^end$", RegexOption.IGNORE_CASE)
     private val DECLINE = Regex("rechazar|declinar|decline|reject|ignorar|ignore|colgar|hang ?up", RegexOption.IGNORE_CASE)
 
@@ -63,13 +80,7 @@ object CallerPhotos {
         val words = if (ringing) DECLINE else HANG_UP
         val fromAction = n.actions?.firstOrNull { a -> a.title?.let { words.containsMatchIn(it) } == true }?.actionIntent
         val pi = fromExtras ?: fromAction ?: return false
-        @Suppress("DEPRECATION")
-        val opts = ActivityOptions.makeBasic()
-            .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-            .toBundle()
-        return runCatching { pi.send(null, 0, null, null, null, null, opts); true }
-            .onFailure { android.util.Log.w("CallerPhotos", "No se pudo pulsar colgar en $pkg", it) }
-            .getOrDefault(false)
+        return sendAllowed(pi)
     }
 
     fun accessGranted(ctx: Context): Boolean = runCatching {
