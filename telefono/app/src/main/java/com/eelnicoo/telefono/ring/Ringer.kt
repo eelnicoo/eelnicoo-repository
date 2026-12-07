@@ -198,12 +198,17 @@ class Ringer(private val context: Context) {
                 if (info.maxDurationMillis in 1 until total) return null
                 // Si el motor dice su curva de frecuencias, se le piden frecuencias exactas:
                 // agudas en su frecuencia de máxima fuerza y golpes graves algo más abajo.
-                val freqs = frequencyPair(v)
+                val freqs = frequencies(v)
                 val once = if (freqs != null) {
-                    val (aguda, grave) = freqs
+                    val (aguda, grave, toque) = freqs
                     // Agudeza → frecuencia: de la de los golpes (grave) a la de las agudas, sin saltos,
                     // para que la aguda que «se tambalea» baje y suba de tono suave.
                     fun hz(sharp: Float): Float {
+                        if (sharp < VibrationPatterns.GRAVE) {
+                            // De los golpes hacia abajo: los toques, lo más graves posible
+                            val k = ((sharp - VibrationPatterns.TOQUE) / (VibrationPatterns.GRAVE - VibrationPatterns.TOQUE)).coerceIn(0f, 1f)
+                            return toque + (grave - toque) * k
+                        }
                         val k = ((sharp - VibrationPatterns.GRAVE) / (VibrationPatterns.AGUDA - VibrationPatterns.GRAVE)).coerceIn(0f, 1f)
                         return grave + (aguda - grave) * k
                     }
@@ -223,7 +228,7 @@ class Ringer(private val context: Context) {
          * Frecuencias para «agudas» y «graves»: la aguda, donde el motor da más fuerza
          * (su resonancia); la grave, lo más abajo posible conservando al menos el 60 % de esa fuerza.
          */
-        fun frequencyPair(v: Vibrator): Pair<Float, Float>? {
+        fun frequencies(v: Vibrator): Triple<Float, Float, Float>? {
             if (Build.VERSION.SDK_INT < 36) return null
             return runCatching {
                 val prof = v.frequencyProfile ?: return null
@@ -239,20 +244,25 @@ class Ringer(private val context: Context) {
                     f += 1f
                 }
                 if (bestA <= 0f) return null
-                var grave = best
-                f = best
-                while (f >= min) {
-                    if (prof.getOutputAccelerationGs(f) >= 0.6f * bestA) grave = f else break
-                    f -= 1f
+                // Lo más abajo posible conservando una fuerza mínima
+                fun lowest(minShare: Float): Float {
+                    var low = best
+                    var x = best
+                    while (x >= min) {
+                        if (prof.getOutputAccelerationGs(x) >= minShare * bestA) low = x else break
+                        x -= 1f
+                    }
+                    return low
                 }
-                // Los golpes, un poco menos graves: un 30 % del camino hacia las agudas.
-                best to (grave + (best - grave) * 0.3f)
+                val grave = lowest(0.6f)
+                // Golpes un poco menos graves (un 30 % hacia las agudas); toques, lo más graves que se noten bien
+                Triple(best, grave + (best - grave) * 0.3f, lowest(0.35f))
             }.getOrNull()
         }
 
         /** Para enseñarlo en Ajustes. */
-        fun hdInfo(v: Vibrator): String? = frequencyPair(v)?.let { (a, g) ->
-            "Agudas a ${a.toInt()} Hz (donde tu motor vibra más fuerte) y golpes a ${g.toInt()} Hz."
+        fun hdInfo(v: Vibrator): String? = frequencies(v)?.let { (a, g, t) ->
+            "Agudas a ${a.toInt()} Hz (donde tu motor vibra más fuerte), golpes a ${g.toInt()} Hz y toques graves a ${t.toInt()} Hz."
         }
 
         /** ¿La vibración de llamadas está apagada en los ajustes del sistema? (null si no se sabe) */

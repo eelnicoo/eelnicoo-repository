@@ -88,8 +88,8 @@ object VibrationPatterns {
     // Sin irse a los extremos: cuanto más lejos de la frecuencia propia del motor, más flojo vibra.
     const val AGUDA = 0.68f
     const val GRAVE = 0.4f
-    /** Los toquecitos de la pausa, aún más graves. */
-    const val TOQUE = 0.3f
+    /** Los toques de la pausa: lo más graves posible. */
+    const val TOQUE = 0.1f
 
     /** En la versión con agudos y graves todo va un 25 % más fuerte (hasta el máximo). */
     private fun envI(amp: Int) = (amp / 255f * 1.25f).coerceAtMost(1f)
@@ -110,40 +110,17 @@ object VibrationPatterns {
         aguda(1665, 270, 215)
         golpes(2015, 4)
         aguda(2450, 655, 230, 60)
+        // Dos toques graves en la pausa, justo antes de volver a empezar (como en el segundo vídeo):
+        // a fuerza máxima y lo más graves posible para que se noten bien.
+        ev += Ev(4230, 60, 255, 255, TOQUE)
+        ev += Ev(4680, 60, 255, 255, TOQUE)
         return fromEvents(
-            "iphone_v1", "iPhone (versión anterior)",
-            "Aguda · 5 golpes · aguda · 4 golpes · aguda · 4 golpes · aguda que va a menos",
-            ev, 4520,
+            "iphone", "iPhone",
+            "Aguda · 5 golpes · aguda · 4 golpes · aguda · 4 golpes · aguda que va a menos · dos toques graves",
+            ev, 4890,
         )
     }
 
-    /**
-     * La vibración del segundo vídeo de iPhone, medida sobre su audio (más limpio que
-     * el primero). Ciclo de 5 s:
-     * aguda (0,22 s) · aguda que «se tambalea» (baja de tono y fuerza a la mitad, 0,5 s) ·
-     * 5 golpes · aguda (0,3 s) · 4 golpes · aguda larga que va a menos (0,77 s) ·
-     * pausa con dos toquecitos suaves y graves en medio.
-     * Agudas ≈151 Hz, golpes ≈130 Hz y toques ≈106 Hz en el original.
-     */
-    private fun iphoneVideo2(): Pattern {
-        val ev = ArrayList<Ev>()
-        ev += Ev(0, 220, 230, 230, AGUDA)
-        ev += Ev(245, 500, 230, 230, AGUDA, dipAmp = 110, dipSharp = GRAVE)
-        listOf(885L to 235, 997L to 185, 1110L to 205, 1222L to 235, 1335L to 220)
-            .forEach { (st, amp) -> ev += Ev(st, 50, amp, amp, GRAVE) }
-        ev += Ev(1555, 305, 240, 240, AGUDA)
-        listOf(2010L to 225, 2125L to 240, 2230L to 220, 2340L to 240)
-            .forEach { (st, amp) -> ev += Ev(st, 50, amp, amp, GRAVE) }
-        ev += Ev(2455, 765, 235, 60, AGUDA)
-        // Los «toques por en medio» de la pausa
-        ev += Ev(4345, 40, 165, 165, TOQUE)
-        ev += Ev(4795, 40, 165, 165, TOQUE)
-        return fromEvents(
-            "iphone", "iPhone",
-            "Aguda · aguda que se tambalea · 5 golpes · aguda · 4 golpes · aguda que va a menos · dos toques en la pausa",
-            ev, 5000,
-        )
-    }
 
     private fun build(vararg segments: Pair<Long, Int>) = segments.toList().let { list ->
         list.map { it.first }.toLongArray() to list.map { it.second }.toIntArray()
@@ -211,8 +188,7 @@ object VibrationPatterns {
     }
     private const val IPHONE_CYCLE_MS = 5200L
 
-    val IPHONE: Pattern = iphoneVideo2()
-    val IPHONE_V1: Pattern = iphoneDescribed()
+    val IPHONE: Pattern = iphoneDescribed()
     val IPHONE_ORIGINAL: Pattern = iphone(fadeEnd = false)
 
     const val TONE_ID = "tono"
@@ -235,7 +211,6 @@ object VibrationPatterns {
     val ALL: List<Pattern> = listOf(
         TONE,
         IPHONE,
-        IPHONE_V1,
         IPHONE_ORIGINAL,
         CLASSIC,
         build(85L to 255, 110L to 0, 150L to 255, 855L to 0).let { (t, a) ->
@@ -256,6 +231,7 @@ object VibrationPatterns {
 
     fun byId(id: String?, fallback: Pattern = IPHONE): Pattern = when (id) {
         "iphone_tono", "sincronizada" -> TONE // nombres de versiones anteriores
+        "iphone_v1" -> IPHONE
         else -> ALL.firstOrNull { it.id == id } ?: fallback
     }
 
