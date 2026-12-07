@@ -86,10 +86,32 @@ object CallManager {
     }
 
     fun reject(c: Call) {
+        if (endVoip(c)) return
         if (c.details.state == Call.STATE_RINGING) c.reject(false, null) else c.disconnect()
     }
 
-    fun hangup(c: Call) = c.disconnect()
+    fun hangup(c: Call) {
+        if (endVoip(c)) return
+        c.disconnect()
+    }
+
+    /**
+     * Llamadas de WhatsApp...: se cuelgan con el botón de su propia notificación, porque hay
+     * versiones que no hacen caso a Android. Si a los 1,5 s sigue ahí, se pide también por Android.
+     */
+    private fun endVoip(c: Call): Boolean {
+        val d = c.details
+        if (!d.hasProperty(Call.Details.PROPERTY_SELF_MANAGED)) return false
+        val ringing = d.state == Call.STATE_RINGING
+        val pkg = d.accountHandle?.componentName?.packageName
+        if (!CallerPhotos.endViaApp(pkg, ringing)) return false
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (_calls.value.any { it.call == c } && c.details.state != Call.STATE_DISCONNECTED) {
+                if (c.details.state == Call.STATE_RINGING) c.reject(false, null) else c.disconnect()
+            }
+        }, 1500)
+        return true
+    }
 
     fun toggleHold(c: Call) {
         if (c.details.state == Call.STATE_HOLDING) c.unhold() else c.hold()

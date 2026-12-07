@@ -1,7 +1,9 @@
 package com.eelnicoo.telefono.call
 
 import android.app.Notification
+import android.app.ActivityOptions
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Person
 import android.content.ComponentName
 import android.content.Context
@@ -26,7 +28,49 @@ object CallerPhotos {
     val photos: StateFlow<Map<String, ImageBitmap>> = _photos
 
     internal fun put(pkg: String, bmp: ImageBitmap) { _photos.value = _photos.value + (pkg to bmp) }
-    fun clear() { _photos.value = emptyMap() }
+    fun clear() { _photos.value = emptyMap(); callNotifs.clear() }
+
+    /** Última notificación de llamada de cada app (clave, notificación), para colgar con su propio botón. */
+    private val callNotifs = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Notification>>()
+
+    internal fun rememberCall(sbn: StatusBarNotification) {
+        val n = sbn.notification
+        val e = n.extras
+        val isCall = n.category == Notification.CATEGORY_CALL || e.containsKey(Notification.EXTRA_CALL_PERSON) ||
+            e.containsKey(Notification.EXTRA_HANG_UP_INTENT) || e.containsKey(Notification.EXTRA_DECLINE_INTENT)
+        if (isCall) callNotifs[sbn.packageName] = sbn.key to n
+    }
+
+    internal fun forget(sbn: StatusBarNotification) {
+        if (callNotifs[sbn.packageName]?.first == sbn.key) callNotifs.remove(sbn.packageName)
+    }
+
+    private val HANG_UP = Regex("colgar|finalizar|terminar|cortar|hang ?up|end call|^end$", RegexOption.IGNORE_CASE)
+    private val DECLINE = Regex("rechazar|declinar|decline|reject|ignorar|ignore|colgar|hang ?up", RegexOption.IGNORE_CASE)
+
+    /**
+     * Cuelga (o rechaza) la llamada de otra app pulsando el botón de su propia notificación,
+     * como si se pulsara «Colgar» en WhatsApp. Algunas versiones de WhatsApp no hacen caso
+     * cuando Android les pide colgar, pero su botón siempre funciona. true si se ha pulsado.
+     */
+    fun endViaApp(pkg: String?, ringing: Boolean): Boolean {
+        val n = callNotifs[pkg ?: return false]?.second ?: return false
+        val keys = if (ringing) listOf(Notification.EXTRA_DECLINE_INTENT, Notification.EXTRA_HANG_UP_INTENT)
+        else listOf(Notification.EXTRA_HANG_UP_INTENT, Notification.EXTRA_DECLINE_INTENT)
+        val fromExtras = keys.firstNotNullOfOrNull { k ->
+            runCatching { n.extras.getParcelable(k, PendingIntent::class.java) }.getOrNull()
+        }
+        val words = if (ringing) DECLINE else HANG_UP
+        val fromAction = n.actions?.firstOrNull { a -> a.title?.let { words.containsMatchIn(it) } == true }?.actionIntent
+        val pi = fromExtras ?: fromAction ?: return false
+        @Suppress("DEPRECATION")
+        val opts = ActivityOptions.makeBasic()
+            .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+            .toBundle()
+        return runCatching { pi.send(null, 0, null, null, null, null, opts); true }
+            .onFailure { android.util.Log.w("CallerPhotos", "No se pudo pulsar colgar en $pkg", it) }
+            .getOrDefault(false)
+    }
 
     fun accessGranted(ctx: Context): Boolean = runCatching {
         ctx.getSystemService(NotificationManager::class.java)
@@ -68,8 +112,13 @@ class CallerPhotoListener : NotificationListenerService() {
         runCatching { com.eelnicoo.telefono.ring.NotificationVibes.onPosted(this, sbn) }
     }
 
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        sbn?.let { CallerPhotos.forget(it) }
+    }
+
     private fun handle(sbn: StatusBarNotification) {
         if (!CallerPhotos.isCallFrom(sbn)) return
+        CallerPhotos.rememberCall(sbn)
         CallerPhotos.extract(this, sbn.notification)?.let { CallerPhotos.put(sbn.packageName, it) }
     }
 }

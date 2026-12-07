@@ -746,8 +746,8 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                         val photoAccess = remember(activity.resumeTick.intValue) { com.eelnicoo.telefono.call.CallerPhotos.accessGranted(ctx) }
                         Text("Foto de perfil de WhatsApp", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            if (photoAccess) "✓ Activado: sale la foto de quien te llama por WhatsApp."
-                            else "Android no pasa la foto con la llamada, pero WhatsApp la pone en su notificación. Con «acceso a notificaciones», la app la coge de ahí (solo mira las de llamada de WhatsApp y no guarda nada).",
+                            if (photoAccess) "✓ Activado: sale la foto de quien te llama por WhatsApp, y «Colgar» usa el botón de WhatsApp (va mejor en algunos móviles)."
+                            else "Android no pasa la foto con la llamada, pero WhatsApp la pone en su notificación. Con «acceso a notificaciones», la app la coge de ahí (solo mira las de llamada de WhatsApp y no guarda nada). También hace falta para colgar bien: en algunos móviles WhatsApp solo cuelga con su propio botón.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = if (photoAccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )

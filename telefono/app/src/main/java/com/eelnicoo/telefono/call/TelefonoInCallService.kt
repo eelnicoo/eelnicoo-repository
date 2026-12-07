@@ -180,9 +180,10 @@ class TelefonoInCallService : InCallService() {
         val answeredAt = CallManager.voipAnsweredAt
         if (answeredAt == 0L) return
         val h = android.os.Handler(android.os.Looper.getMainLooper())
-        listOf(350L, 900L, 1700L, 3000L).forEach { delay ->
+        // En móviles más lentos (Pixel 8) WhatsApp tarda más en abrir su pantalla
+        listOf(350L, 900L, 1700L, 3000L, 4500L, 6500L).forEach { delay ->
             h.postDelayed({
-                val recent = android.os.SystemClock.elapsedRealtime() - answeredAt < 6000
+                val recent = android.os.SystemClock.elapsedRealtime() - answeredAt < 8000
                 if (recent && !CallManager.userOpenedVoipApp && visibleCalls.isNotEmpty()) bringToFront()
             }, delay)
         }
