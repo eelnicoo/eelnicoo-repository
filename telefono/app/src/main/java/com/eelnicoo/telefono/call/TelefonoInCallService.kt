@@ -70,7 +70,10 @@ class TelefonoInCallService : InCallService() {
 
         val cb = object : Call.Callback() {
             override fun onStateChanged(c: Call, state: Int) {
-                if (state == Call.STATE_ACTIVE && answered.add(c)) maybeAutoRecord(c)
+                if (state == Call.STATE_ACTIVE && answered.add(c)) {
+                    maybeAutoRecord(c)
+                    if (isSelfManaged(c)) keepOurScreenInFront()
+                }
                 refresh()
             }
             override fun onDetailsChanged(c: Call, details: Call.Details) = refresh()
@@ -167,6 +170,32 @@ class TelefonoInCallService : InCallService() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             )
         }.onFailure { Log.w("InCall", "No se pudo abrir la pantalla de llamada", it) }
+    }
+
+    /**
+     * Tras coger una llamada de WhatsApp desde aquí, WhatsApp abre su pantalla encima:
+     * se vuelve a poner la de Teléfono delante varias veces durante los primeros segundos.
+     */
+    private fun keepOurScreenInFront() {
+        val answeredAt = CallManager.voipAnsweredAt
+        if (answeredAt == 0L) return
+        val h = android.os.Handler(android.os.Looper.getMainLooper())
+        listOf(350L, 900L, 1700L, 3000L).forEach { delay ->
+            h.postDelayed({
+                val recent = android.os.SystemClock.elapsedRealtime() - answeredAt < 6000
+                if (recent && !CallManager.userOpenedVoipApp && visibleCalls.isNotEmpty()) bringToFront()
+            }, delay)
+        }
+    }
+
+    private fun bringToFront() {
+        runCatching {
+            startActivity(
+                Intent(this, InCallActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                )
+            )
+        }
     }
 
     /** Llamada en espera: dos toques suaves en vez del timbre completo. */

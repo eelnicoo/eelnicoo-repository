@@ -602,13 +602,22 @@ private fun AppBadge(call: UiCall) {
 @Composable
 private fun VoipControls(call: UiCall) {
     val ctx = LocalContext.current
+    val audio by CallManager.audio.collectAsState()
+    val muted = audio?.isMuted == true
+    val speaker = audio?.route == CallAudioState.ROUTE_SPEAKER
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         AppBadge(call)
-        Spacer(Modifier.height(18.dp))
-        CircleAction(Icons.Filled.OpenInNew, "Abrir ${call.appName ?: "la app"}") {
-            call.appPackage?.let { pkg ->
-                ctx.packageManager.getLaunchIntentForPackage(pkg)?.let {
-                    runCatching { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        Spacer(Modifier.height(22.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            CircleAction(Icons.Filled.MicOff, "Silenciar", active = muted) { CallManager.setMuted(!muted) }
+            CircleAction(Icons.AutoMirrored.Filled.VolumeUp, "Altavoz", active = speaker) { CallManager.setSpeaker(!speaker) }
+            CircleAction(Icons.Filled.OpenInNew, "Abrir ${call.appName ?: "app"}") {
+                // A partir de aquí, Teléfono ya no se vuelve a poner delante
+                CallManager.userOpenedVoipApp = true
+                call.appPackage?.let { pkg ->
+                    ctx.packageManager.getLaunchIntentForPackage(pkg)?.let {
+                        runCatching { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    }
                 }
             }
         }

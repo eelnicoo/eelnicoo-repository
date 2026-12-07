@@ -69,7 +69,21 @@ object CallManager {
             ?: list.firstOrNull { it.state == Call.STATE_HOLDING }
             ?: list.firstOrNull()
 
-    fun answer(c: Call) = c.answer(VideoProfile.STATE_AUDIO_ONLY)
+    /**
+     * Llamadas de otras apps: al cogerlas desde aquí, la app (WhatsApp) abre su pantalla
+     * encima. Durante unos segundos, Teléfono se vuelve a poner delante, salvo que el
+     * usuario haya pulsado «Abrir WhatsApp».
+     */
+    @Volatile var voipAnsweredAt = 0L
+    @Volatile var userOpenedVoipApp = false
+
+    fun answer(c: Call) {
+        if (c.details.hasProperty(Call.Details.PROPERTY_SELF_MANAGED)) {
+            voipAnsweredAt = android.os.SystemClock.elapsedRealtime()
+            userOpenedVoipApp = false
+        }
+        c.answer(VideoProfile.STATE_AUDIO_ONLY)
+    }
 
     fun reject(c: Call) {
         if (c.details.state == Call.STATE_RINGING) c.reject(false, null) else c.disconnect()
