@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +65,14 @@ private val T9 = mapOf(
 private fun t9(name: String) = Normalizer.normalize(name.lowercase(), Normalizer.Form.NFD)
     .replace(Regex("\\p{Mn}+"), "").map { T9[it] ?: it }.joinToString("")
 
+/** Deja solo lo que se puede marcar: dígitos, *, # y un + al principio. */
+private fun cleanNumber(raw: String): String {
+    val t = raw.trim()
+    val digits = t.filter { it.isDigit() || it == '*' || it == '#' }
+    if (digits.isEmpty()) return ""
+    return if (t.startsWith("+") || t.startsWith("00")) "+" + digits.removePrefix("00") else digits
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun KeypadScreen(data: PhoneData, numberState: MutableState<String>) {
@@ -93,12 +104,42 @@ fun KeypadScreen(data: PhoneData, numberState: MutableState<String>) {
 
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.weight(1f))
-        Text(
-            Phonebook.format(number).ifBlank { number },
-            fontSize = if (number.length > 13) 30.sp else 38.sp, fontWeight = FontWeight.Normal,
-            textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.StartEllipsis,
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-        )
+        // Pulsación larga sobre el número: Copiar / Pegar
+        var menu by remember { mutableStateOf(false) }
+        Box(
+            Modifier.fillMaxWidth().height(52.dp)
+                .combinedClickable(onClick = {}, onLongClick = {
+                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); menu = true
+                }),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                Phonebook.format(number).ifBlank { number }.ifBlank { if (menu) " " else "" },
+                fontSize = if (number.length > 13) 30.sp else 38.sp, fontWeight = FontWeight.Normal,
+                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.StartEllipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                if (number.isNotEmpty()) DropdownMenuItem(
+                    text = { Text("Copiar") },
+                    onClick = { menu = false; copyText(ctx, "Número", number) },
+                )
+                // Solo se lee el portapapeles al pulsar «Pegar» (si no, Android avisa de que se ha leído)
+                val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                DropdownMenuItem(
+                    text = { Text("Pegar") },
+                    enabled = cm.hasPrimaryClip(),
+                    onClick = {
+                        menu = false
+                        val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+                        val pasted = cleanNumber(clip)
+                        if (pasted.isEmpty()) {
+                            android.widget.Toast.makeText(ctx, "Lo copiado no es un número", android.widget.Toast.LENGTH_SHORT).show()
+                        } else number = pasted
+                    },
+                )
+            }
+        }
         Box(Modifier.height(64.dp), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 suggestions.forEach { c ->
