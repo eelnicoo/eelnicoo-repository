@@ -39,6 +39,7 @@ class Ringer(private val context: Context) {
     private var sync: ToneSync? = null
     private var focus: AudioFocusRequest? = null
     private var flip: FlipDetector? = null
+    private var vibSound: VibrationSound? = null
     var isRinging = false
         private set
 
@@ -75,19 +76,28 @@ class Ringer(private val context: Context) {
                 when {
                     rhythm == null -> {
                         // Aún no se ha analizado este tono: se analiza para la próxima y ahora va la del vídeo.
-                        vibrateRepeating(vibrator, VibrationPatterns.IPHONE, intensity, prefs.hdVibration)
+                        vibrateWithSound(VibrationPatterns.IPHONE, intensity, prefs.hdVibration, mode)
                         thread(name = "analiza-tono") { ToneRhythms.analyze(context, toneUri) }
                     }
                     p != null -> sync = ToneSync(p, rhythm, vibrator, intensity).also { it.start() }
-                    else -> vibrateRepeating(vibrator, rhythm.asPattern(), intensity)
+                    else -> vibrateWithSound(rhythm.asPattern(), intensity, false, mode)
                 }
             } else {
-                vibrateRepeating(vibrator, pattern, intensity, prefs.hdVibration)
+                vibrateWithSound(pattern, intensity, prefs.hdVibration, mode)
             }
         }
         if (prefs.flipToSilence && (playSound || vibrate)) {
             flip = FlipDetector(context) { silence() }.also { it.start() }
         }
+    }
+
+    /** Vibra y, en modo vibración, el altavoz la acompaña muy bajito (si está activado). */
+    private fun vibrateWithSound(p: VibrationPatterns.Pattern, intensity: Int, hd: Boolean, mode: Int) {
+        if (mode == AudioManager.RINGER_MODE_VIBRATE && prefs.vibrationSound) {
+            vibSound = VibrationSound.prepare(context, vibrator, p, usesHd(vibrator, p, hd), prefs.vibrationSoundLevel, loop = true)
+            vibSound?.play()
+        }
+        vibrateRepeating(vibrator, p, intensity, hd)
     }
 
     /** Calla el timbre pero la llamada sigue entrando (botón de volumen, boca abajo...). */
@@ -97,6 +107,7 @@ class Ringer(private val context: Context) {
         isRinging = false
         flip?.stop(); flip = null
         sync?.finish(); sync = null
+        vibSound?.stop(); vibSound = null
         player?.runCatching { stop(); release() }
         player = null
         vibrator.cancel()
@@ -200,18 +211,7 @@ class Ringer(private val context: Context) {
                 // agudas en su frecuencia de máxima fuerza y golpes graves algo más abajo.
                 val freqs = frequencies(v)
                 val once = if (freqs != null) {
-                    val (aguda, grave, toque) = freqs
-                    // Agudeza → frecuencia: de la de los golpes (grave) a la de las agudas, sin saltos,
-                    // para que la aguda que «se tambalea» baje y suba de tono suave.
-                    fun hz(sharp: Float): Float {
-                        if (sharp < VibrationPatterns.GRAVE) {
-                            // De los golpes hacia abajo: los toques, lo más graves posible
-                            val k = ((sharp - VibrationPatterns.TOQUE) / (VibrationPatterns.GRAVE - VibrationPatterns.TOQUE)).coerceIn(0f, 1f)
-                            return toque + (grave - toque) * k
-                        }
-                        val k = ((sharp - VibrationPatterns.GRAVE) / (VibrationPatterns.AGUDA - VibrationPatterns.GRAVE)).coerceIn(0f, 1f)
-                        return grave + (aguda - grave) * k
-                    }
+                    fun hz(sharp: Float) = sharpToHz(sharp, freqs)
                     val b = VibrationEffect.WaveformEnvelopeBuilder().setInitialFrequencyHz(hz(env.first().sharpness))
                     pts.forEach { (i, sh, d) -> b.addControlPoint(i, hz(sh), d) }
                     b.build()
@@ -223,6 +223,25 @@ class Ringer(private val context: Context) {
                 if (repeat) VibrationEffect.createRepeatingEffect(once) else once
             }.onFailure { Log.w(TAG, "Sin agudos y graves: ${it.message}") }.getOrNull()
         }
+
+        /**
+         * Agudeza → frecuencia: de la de los golpes (grave) a la de las agudas, sin saltos,
+         * para que la aguda que «se tambalea» baje y suba de tono suave.
+         */
+        internal fun sharpToHz(sharp: Float, freqs: Triple<Float, Float, Float>): Float {
+            val (aguda, grave, toque) = freqs
+            if (sharp < VibrationPatterns.GRAVE) {
+                // De los golpes hacia abajo: los toques, lo más graves posible
+                val k = ((sharp - VibrationPatterns.TOQUE) / (VibrationPatterns.GRAVE - VibrationPatterns.TOQUE)).coerceIn(0f, 1f)
+                return toque + (grave - toque) * k
+            }
+            val k = ((sharp - VibrationPatterns.GRAVE) / (VibrationPatterns.AGUDA - VibrationPatterns.GRAVE)).coerceIn(0f, 1f)
+            return grave + (aguda - grave) * k
+        }
+
+        /** ¿Esta vibración saldrá con agudos y graves? (para que el sonido de la vibración vaya igual) */
+        internal fun usesHd(v: Vibrator, p: VibrationPatterns.Pattern, hd: Boolean): Boolean =
+            hd && hdEffect(v, p, 100, repeat = false) != null
 
         /**
          * Frecuencias para «agudas» y «graves»: la aguda, donde el motor da más fuerza
@@ -297,8 +316,12 @@ class Ringer(private val context: Context) {
         }
 
         /** Algo que se está probando en Ajustes y que hay que poder parar. */
-        class Preview internal constructor(private val player: MediaPlayer?, private val sync: ToneSync?, private val v: Vibrator) {
+        class Preview internal constructor(
+            private val player: MediaPlayer?, private val sync: ToneSync?, private val v: Vibrator,
+            private val sound: VibrationSound? = null,
+        ) {
             fun stop() {
+                sound?.stop()
                 sync?.finish()
                 player?.runCatching { stop(); release() }
                 v.cancel()
@@ -310,7 +333,7 @@ class Ringer(private val context: Context) {
          * vibración encima, para comprobar que cuadran. Hay que llamarlo fuera del hilo principal
          * la primera vez que se prueba un tono (lo analiza).
          */
-        fun preview(context: Context, patternId: String, intensity: Int, withTone: Boolean = false): Preview {
+        fun preview(context: Context, patternId: String, intensity: Int, withTone: Boolean = false, withVibSound: Boolean = false): Preview {
             val v = context.getSystemService(VibratorManager::class.java).defaultVibrator
             val toneUri = resolveRingtone(context, Prefs.get(context).ringtoneUri)
             val p = VibrationPatterns.byId(patternId)
@@ -324,8 +347,16 @@ class Ringer(private val context: Context) {
                     return Preview(mp, s, v)
                 }
             }
-            vibrateOnce(v, rhythm?.asPattern() ?: p, intensity, Prefs.get(context).hdVibration)
-            return Preview(null, null, v)
+            val prefs = Prefs.get(context)
+            val once = rhythm?.asPattern() ?: p
+            val hd = prefs.hdVibration && rhythm == null
+            // Como en modo vibración: con el zumbido por el altavoz, si está activado
+            val sound = if (withVibSound && prefs.vibrationSound)
+                VibrationSound.prepare(context, v, once, usesHd(v, once, hd), prefs.vibrationSoundLevel, loop = false)
+            else null
+            sound?.play()
+            vibrateOnce(v, once, intensity, hd)
+            return Preview(null, null, v, sound)
         }
 
         fun stopPreview(context: Context) =
