@@ -126,10 +126,10 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
     }
     LaunchedEffect(downloads.firstOrNull()?.state) { models = ModelStore.installed(ctx); partials = ModelStore.partials(ctx) }
 
-    fun testVibration(id: String, withTone: Boolean, withVibSound: Boolean = false) {
+    fun testVibration(id: String, withTone: Boolean) {
         vibPreview?.stop()
         scope.launch {
-            vibPreview = withContext(Dispatchers.IO) { Ringer.preview(ctx, id, prefs.vibrationIntensity, withTone, withVibSound) }
+            vibPreview = withContext(Dispatchers.IO) { Ringer.preview(ctx, id, prefs.vibrationIntensity, withTone) }
         }
     }
 
@@ -289,7 +289,7 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                     ModeRow(
                         "En modo vibración", VibrationPatterns.byId(prefs.vibrationPatternSilent).name,
                         onChange = { pickFor = "silent" },
-                        onTest = { testVibration(prefs.vibrationPatternSilent, withTone = false, withVibSound = true) },
+                        onTest = { testVibration(prefs.vibrationPatternSilent, withTone = false) },
                         testLabel = "Probar",
                     )
                     if (VibrationPatterns.byId(prefs.vibrationPatternRing).id == VibrationPatterns.TONE_ID) {
@@ -308,28 +308,6 @@ fun SettingsScreen(activity: MainActivity, isDefault: Boolean, onBack: () -> Uni
                         },
                         valueRange = 10f..100f, steps = 8,
                     )
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    Toggle(
-                        "Sonido de la vibración",
-                        "En modo vibración, el altavoz acompaña muy bajito a la vibración con el zumbido del motor, para que se note más sin que parezca un tono",
-                        prefs.vibrationSound,
-                    ) { prefs.vibrationSound = it }
-                    if (prefs.vibrationSound) {
-                        Text("Volumen del zumbido: ${prefs.vibrationSoundLevel} %", style = MaterialTheme.typography.titleMedium)
-                        var soundSlider by remember { mutableFloatStateOf(prefs.vibrationSoundLevel.toFloat()) }
-                        Slider(
-                            value = soundSlider, onValueChange = { soundSlider = it },
-                            onValueChangeFinished = {
-                                prefs.vibrationSoundLevel = soundSlider.roundToInt().coerceIn(1, 100)
-                                testVibration(prefs.vibrationPatternSilent, withTone = false, withVibSound = true)
-                            },
-                            valueRange = 1f..100f,
-                        )
-                        Text(
-                            "Sale por el altavoz con el volumen multimedia, pero siempre al mismo nivel: da igual cómo lo tengas, salvo a cero. Pruébalo con «Probar» del modo vibración.",
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                     val hdOk = remember { Ringer.supportsHd(ctx.getSystemService(android.os.VibratorManager::class.java).defaultVibrator) }
                     Toggle(
                         "Agudos y graves (experimental)",

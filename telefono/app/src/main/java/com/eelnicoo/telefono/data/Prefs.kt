@@ -68,16 +68,6 @@ class Prefs private constructor(context: Context) {
         get() = sp.getInt("notif_vib_delay", 300)
         set(v) { sp.edit().putInt("notif_vib_delay", v).apply(); bump() }
 
-    /** En modo vibración, el altavoz acompaña muy bajito a la vibración (el zumbido del motor). */
-    var vibrationSound: Boolean
-        get() = bool("vib_sound", true)
-        set(v) = setBool("vib_sound", v)
-
-    /** Volumen de ese zumbido, de 1 a 100 (35: casi no se oye). */
-    var vibrationSoundLevel: Int
-        get() = sp.getInt("vib_sound_level", 35)
-        set(v) { sp.edit().putInt("vib_sound_level", v).apply(); bump() }
-
     var flipToSilence: Boolean
         get() = bool("flip_silence", true)
         set(v) = setBool("flip_silence", v)
