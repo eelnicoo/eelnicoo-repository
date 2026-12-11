@@ -12,8 +12,8 @@ android {
         applicationId = "com.eelnicoo.telefono"
         minSdk = 34
         targetSdk = 36
-        versionCode = 34
-        versionName = "1.10.5"
+        versionCode = 35
+        versionName = "1.10.6"
         ndk { abiFilters += "arm64-v8a" }
     }
 

@@ -87,6 +87,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
@@ -453,6 +454,16 @@ private fun callBackground(): Brush {
 /** Cuánta «inercia» se le supone al gesto al soltar (en segundos de recorrido a esa velocidad). */
 private const val PROJECTION_SECONDS = 0.2f
 
+/** Ocupa [h] más a cada lado que el hueco que le dan (para llegar al borde de la pantalla). */
+private fun Modifier.bleed(h: androidx.compose.ui.unit.Dp) = layout { measurable, constraints ->
+    val extra = h.roundToPx() * 2
+    val w = if (constraints.hasBoundedWidth) constraints.maxWidth + extra else constraints.maxWidth
+    val placeable = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+    layout(constraints.maxWidth.takeIf { constraints.hasBoundedWidth } ?: placeable.width, placeable.height) {
+        placeable.place(-extra / 2, 0)
+    }
+}
+
 @Composable
 private fun SwipeToAnswer(acceptLabel: String, onAnswer: () -> Unit, onDecline: () -> Unit) {
     val density = LocalDensity.current
@@ -467,7 +478,8 @@ private fun SwipeToAnswer(acceptLabel: String, onAnswer: () -> Unit, onDecline: 
     val shine by shimmer.animateFloat(0f, 1f, infiniteRepeatable(tween(2000, easing = LinearEasing)), label = "x")
 
     BoxWithConstraints(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(knob + pad * 2),
+        // De borde a borde de la pantalla (se sale del margen de 24 dp de la pantalla de llamada)
+        Modifier.fillMaxWidth().bleed(20.dp).height(knob + pad * 2),
         contentAlignment = Alignment.Center,
     ) {
         val maxPx = with(density) { ((maxWidth - knob - pad * 2) / 2).toPx() }.coerceAtLeast(1f)
@@ -559,7 +571,12 @@ private fun SwipeToAnswer(acceptLabel: String, onAnswer: () -> Unit, onDecline: 
                             val v = tracker.calculateVelocity().x
                             scope.launch { settle(v) }
                         },
-                        onDragCancel = { scope.launch { if (!done) offset.animateTo(0f, spring(dampingRatio = 0.6f)) } },
+                        // Si el dedo se sale por el borde de la pantalla, Android a veces «cancela» el toque
+                        // en vez de soltarlo: se trata igual que soltar, para que llegar al final cuente.
+                        onDragCancel = {
+                            val v = runCatching { tracker.calculateVelocity().x }.getOrDefault(0f)
+                            scope.launch { settle(v) }
+                        },
                         onHorizontalDrag = { change, delta ->
                             change.consume()
                             if (!done) {
